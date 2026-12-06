@@ -200,7 +200,7 @@ export class Game {
     this.sim.shoot(yaw, power);
     this.setState('rolling');
     this.aim.active = false; this.aimDots.count = 0; this.arrow.visible = false;
-    $('gauge').style.display = 'none'; $('retrybtn').style.display = 'inline-block';
+    this.setGauge(false); $('retrybtn').style.display = 'inline-block';
     this.rig.mode = 'follow'; this.rig.snap = false;
     this.audio.hit(power); if (Save.settings.haptics && navigator.vibrate) navigator.vibrate(12);
     this.updateHud(); this.trail.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
@@ -296,7 +296,7 @@ export class Game {
   updateHint() {
     const h = $('hint'); if (!h) return;
     h.textContent = this.state === 'aim' ? (this.attempts === 0 ? 'Drag back from the ball to aim · drag elsewhere to look around' : 'Go again — one shot at a time') : '';
-    $('gauge').style.display = 'none';
+    this.setGauge(false);
   }
   starsStr(n, total = 3) { return '★'.repeat(n) + '<span class="off">' + '☆'.repeat(total - n) + '</span>'; }
   updateHud() {
@@ -395,7 +395,7 @@ export class Game {
     const v = this.ballCur.clone(); v.y += 0; v.project(this.camera);
     return { x: (v.x * 0.5 + 0.5) * this.W, y: (-v.y * 0.5 + 0.5) * this.H };
   }
-  cancelAim() { this.aim.active = false; this.aimDots.count = 0; this.arrow.visible = false; $('gauge').style.display = 'none'; this.ptrs.forEach(p => { if (p.mode === 'aim') p.mode = 'dead'; }); }
+  cancelAim() { this.aim.active = false; this.aimDots.count = 0; this.arrow.visible = false; this.setGauge(false); this.ptrs.forEach(p => { if (p.mode === 'aim') p.mode = 'dead'; }); }
   onDown(e) {
     e.preventDefault(); this.audio.init();
     try { e.target.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
@@ -404,7 +404,7 @@ export class Game {
     const p = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, mode: 'orbit', id: e.pointerId, t: performance.now() };
     if (this.state === 'aim' && !this.aim.active && this.ptrs.size === 0) {
       const b = this.ballScreen(); const grab = Math.max(70, Math.min(110, this.H * 0.12));
-      if (Math.hypot(e.clientX - b.x, e.clientY - b.y) <= grab) { p.mode = 'aim'; p.bx = b.x; p.by = b.y; this.aim.active = true; this.aim.power = 0; this.aim.yaw = this.rig.yaw; }
+      if (Math.hypot(e.clientX - b.x, e.clientY - b.y) <= grab) { p.mode = 'aim'; p.bx = b.x; p.by = b.y; this.aim.active = true; this.aim.power = 0; this.aim.yaw = this.rig.yaw; this.aim.yawOff = 0; this.aim.yawTarget = 0; this.aim.x = e.clientX; this.aim.y = e.clientY; }
     }
     this.ptrs.set(e.pointerId, p);
     const orb = [...this.ptrs.values()].filter(q => q.mode === 'orbit');
@@ -424,18 +424,43 @@ export class Game {
     const dx = p.x - p.sx, dy = p.y - p.sy; const len = Math.hypot(dx, dy);
     const dead = 14, max = Math.max(120, Math.min(210, this.H * 0.26));
     const pw = Math.max(0, Math.min(1, (len - dead) / (max - dead)));
-    // direction opposite to the pull relative to the camera; pulling straight down = straight ahead
-    const off = len < dead ? 0 : Math.atan2(-dx, dy);
-    this.aim.yaw = this.rig.yaw + off; this.aim.power = pw; this.aim.len = len; this.aim.sx = p.sx; this.aim.sy = p.sy; this.aim.x = p.x; this.aim.y = p.y;
+    this.aim.yawTarget = len < dead ? 0 : this.aimOffset(dx, dy);
+    this.aim.power = pw; this.aim.len = len; this.aim.sx = p.sx; this.aim.sy = p.sy; this.aim.x = p.x; this.aim.y = p.y;
     this.aim.cancel = len < dead;
+  }
+  /** Pull opposite the shot; straight down is dead ahead. Sideways aim is about half of atan2(-dx, dy), softer near the center line. */
+  aimOffset(dx, dy) {
+    const ang = Math.atan2(Math.abs(dx), Math.max(dy, 0));
+    const near = Math.min(1, ang / 0.5);
+    const scale = 0.5 * (0.7 + 0.3 * near);
+    return Math.atan2(-dx * scale, dy);
+  }
+  setGauge(on) {
+    const d = on ? 'block' : 'none';
+    $('gauge').style.display = d; const pct = $('gpct'); if (pct) pct.style.display = d;
+  }
+  placePowerRead() {
+    const el = $('gpct'); if (!el || el.style.display === 'none') return;
+    const h = this.H || window.innerHeight, w = this.W || window.innerWidth;
+    const slots = [Math.round(Math.max(72, h * 0.16)), Math.round(h * 0.38)];
+    const fy = this.aim.y ?? h, fx = this.aim.x ?? w / 2;
+    let best = slots[0], score = -1;
+    for (const y of slots) {
+      const dist = Math.abs(fy - (y + 28));
+      const prefer = y === slots[0] && dist > 110 ? 50 : 0;
+      if (dist + prefer > score) { score = dist + prefer; best = y; }
+    }
+    el.style.top = best + 'px';
+    if (Math.abs(fx - w / 2) < 70 && Math.abs(fy - (best + 28)) < 80) el.style.top = (best === slots[0] ? slots[1] : slots[0]) + 'px';
   }
   onUp(e, cancelled = false) {
     const p = this.ptrs.get(e.pointerId); if (!p) return;
     this.ptrs.delete(e.pointerId);
     const orb = [...this.ptrs.values()].filter(q => q.mode === 'orbit'); if (orb.length < 2) this.pinch = null;
     if (p.mode === 'aim') {
-      const a = this.aim; a.active = false; this.aimDots.count = 0; this.arrow.visible = false; $('gauge').style.display = 'none';
-      if (!cancelled && this.state === 'aim' && a.power > 0.03 && !a.cancel) this.fire(a.yaw, a.power);
+      const a = this.aim; a.active = false; this.aimDots.count = 0; this.arrow.visible = false; this.setGauge(false);
+      // Release uses the mapped angle, not the smoothed arrow, so a held aim is exact.
+      if (!cancelled && this.state === 'aim' && a.power > 0.03 && !a.cancel) this.fire(this.rig.yaw + (a.yawTarget || 0), a.power);
       else this.updateGhost();
     }
   }
@@ -488,12 +513,19 @@ export class Game {
     this.audio.setRoll(this.state === 'rolling' && sim.grounded ? sp : 0, sim.surf && sim.surf.surf);
 
     // aim visuals
+    if (this.state === 'aim' && this.aim.active) {
+      const tgt = this.aim.yawTarget || 0;
+      const k = 1 - Math.exp(-Math.min(dt, 0.05) * 28);
+      this.aim.yawOff = (this.aim.yawOff || 0) + (tgt - (this.aim.yawOff || 0)) * k;
+      this.aim.yaw = this.rig.yaw + this.aim.yawOff;
+    }
     if (this.state === 'aim') {
       const t = this.def.tee;
       if (this.aim.active && !this.aim.cancel && this.aim.power > 0) {
         this.setDots(this.aimDots, this.arrow, { x: t.x, y: t.y, z: t.z }, this.aim.yaw, this.aim.power, true);
-        $('gauge').style.display = 'block'; const pc = Math.round(this.aim.power * 100); $('gpct').textContent = `${pc}%`; $('gfill').style.width = `${pc}%`;
-      } else { this.aimDots.count = 0; this.arrow.visible = false; $('gauge').style.display = this.aim.active ? 'block' : 'none'; if (this.aim.active) { $('gpct').textContent = '0%'; $('gfill').style.width = '0%'; } }
+        this.setGauge(true); const pc = Math.round(this.aim.power * 100); $('gpct').textContent = `${pc}%`; $('gfill').style.width = `${pc}%`;
+        this.placePowerRead();
+      } else { this.aimDots.count = 0; this.arrow.visible = false; this.setGauge(!!this.aim.active); if (this.aim.active) { $('gpct').textContent = '0%'; $('gfill').style.width = '0%'; this.placePowerRead(); } }
       if (!this.aim.active) this.updateGhost();
     }
 

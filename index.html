@@ -78,7 +78,10 @@ h1,h2,h3{margin:0;font-weight:900;letter-spacing:.02em}
 #gauge{width:min(78vw,340px);display:none}
 #gauge .track{height:22px;border-radius:12px;background:rgba(10,10,10,.6);border:2px solid #fff;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,.4)}
 #gauge .fill{height:100%;width:0;background:linear-gradient(90deg,#3fd35a 0%,#a8e03a 35%,#ffd42a 60%,#ff8a1f 80%,#ff2b2b 100%);background-size:min(78vw,340px) 100%}
-#gauge .pct{text-align:center;font-size:22px;font-weight:900;text-shadow:0 2px 0 rgba(0,0,0,.6),0 0 8px rgba(0,0,0,.5);margin-bottom:3px}
+#gpct{position:absolute;left:50%;top:16%;transform:translateX(-50%);display:none;z-index:6;pointer-events:none;
+  min-width:96px;padding:8px 18px;border-radius:16px;text-align:center;font-size:36px;font-weight:900;letter-spacing:.02em;line-height:1;
+  color:#fff;background:rgba(25,18,10,.82);border:3px solid var(--gold);
+  text-shadow:0 2px 0 rgba(0,0,0,.55);box-shadow:0 6px 16px rgba(0,0,0,.45)}
 #hint{font-size:14px;opacity:.95;text-shadow:0 2px 6px rgba(0,0,0,.8);text-align:center;padding:0 10px}
 #retrybtn{display:none}
 /* banner */
@@ -164,10 +167,11 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
         <button class="ibtn" id="bRecenter" aria-label="Recenter on hole">◎</button>
       </div>
     </div>
+    <div id="gpct">0%</div>
     <div id="banner"></div>
     <div id="hudbot">
       <div id="hint">Drag back from the ball to aim · drag elsewhere to look around</div>
-      <div id="gauge"><div class="pct" id="gpct">0%</div><div class="track"><div class="fill" id="gfill"></div></div></div>
+      <div id="gauge"><div class="track"><div class="fill" id="gfill"></div></div></div>
       <button class="btn small ghost" id="retrybtn">↺ Retry now</button>
     </div>
     <div id="makepanel" class="pass">
