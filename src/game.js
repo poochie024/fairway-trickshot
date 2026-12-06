@@ -1,0 +1,580 @@
+import * as THREE from 'three';
+import RAPIER from 'rapier';
+import { DT, BALL_R, VMAX, CUP_CAPTURE_R } from './consts.js';
+import { Sim } from './sim.js';
+import { buildHole, HOLE_COUNT } from './course.js';
+import { loadMaterials } from './materials.js';
+import { buildView, makeLights, followSun, makeBall } from './view.js';
+import { Particles } from './fx.js';
+import { CamRig, angDiff } from './camrig.js';
+import { Audio } from './audio.js';
+import { Save, starsFor } from './save.js';
+import { SOL } from './solutions.js';
+import { headingDir } from './geom.js';
+
+const $ = (id) => document.getElementById(id);
+const EMOJI = ['⛳', '↪️', '🌀', '🚀', '🏜️', '🔴', '🧊', '🕳️', '🎪'];
+const MAKE_QUIPS = ["Now THAT'S roadside engineering!", "Pete would've framed that one.", "Smooth as a fresh-poured parking lot.", "Hot dog! Right in the cup!", "Don't tell the other kids I said 'nice'."];
+const MISS_QUIPS = ['Shake it off, kid.', "Pete's seen worse. Not much worse.", 'The cup moved. I swear.', 'Go again. Pete believes.'];
+
+export class Game {
+  constructor() {
+    this.state = 'loading';  // loading|title|select|intro|aim|rolling|make|miss|results
+    this.hole = 0; this.attempts = 0; this.def = null; this.view = null;
+    this.audio = new Audio(); this.timeScale = 1; this.acc = 0; this.tAbs = 0;
+    this.lastShot = null; this.lastPath = null; this.curPath = []; this.ghostPts = null;
+    this.aim = { active: false, yaw: 0, power: 0 };
+    this.fpsAvg = 60; this.frames = 0; this.pendingShot = null; this.shotWaiters = [];
+    this.menuReturn = 'title'; this.introT = 0; this.titleOrbit = 0; this.missTimer = 0; this.makeT = 0;
+    this.ballPrev = new THREE.Vector3(); this.ballCur = new THREE.Vector3(); this.ballVel = { x: 0, y: 0, z: 0 };
+    this.timeouts = [];
+  }
+
+  async init(onProgress) {
+    const canvas = $('gl');
+    const lowEnd = (navigator.hardwareConcurrency || 4) <= 4;
+    const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+    this.dprMax = Math.min(window.devicePixelRatio || 1, lowEnd ? 1.5 : 2);
+    this.dpr = this.dprMax;
+    r.setPixelRatio(this.dpr);
+    r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.0;
+    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(58, 1, 0.1, 400);
+    this.rig = new CamRig(this.camera);
+    onProgress(0.05, 'Physics…');
+    await RAPIER.init();
+    this.sim = new Sim(RAPIER);
+    onProgress(0.15, 'Textures & sky…');
+    this.M = await loadMaterials(r, (p) => onProgress(0.15 + p * 0.7, 'Textures & sky…'));
+    this.scene.environment = this.M.env; this.scene.background = this.M.sky; this.scene.backgroundIntensity = 1.0;
+    this.scene.environmentIntensity = 0.85;
+    this.scene.fog = new THREE.Fog(0xc4dcf0, 70, 230);
+    this.lights = makeLights(this.scene);
+    this.ball = makeBall(this.M); this.scene.add(this.ball.group, this.ball.blob);
+    this.fx = new Particles(this.scene);
+    this.makeAimObjects();
+    this.fx2d = $('fx'); this.fxc = this.fx2d.getContext('2d');
+    onProgress(0.9, 'Building the course…');
+    this.audio.setEnabled(Save.settings.sound);
+    this.bindUI(); this.bindInput();
+    window.addEventListener('resize', () => this.resize()); window.addEventListener('orientationchange', () => setTimeout(() => this.resize(), 200));
+    this.resize();
+    this.loadView(1, true);   // background scene for title
+    this.state = 'title';
+    onProgress(1, 'Ready');
+    this.last = performance.now();
+    const loop = (t) => { requestAnimationFrame(loop); this.frame(t); };
+    requestAnimationFrame(loop);
+  }
+
+  // ---------------------------------------------------------------- setup helpers
+  resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h; this.camera.fov = w / h < 0.8 ? 62 : 52; this.camera.updateProjectionMatrix();
+    this.fx2d.width = w * Math.min(2, this.dpr); this.fx2d.height = h * Math.min(2, this.dpr); this.fxScale = this.fx2d.width / w;
+    this.fx && this.fx.setScale(h * this.dpr * 0.9);
+    this.W = w; this.H = h;
+  }
+
+  makeAimObjects() {
+    const geo = new THREE.CircleGeometry(0.075, 16); geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
+    const mk = (n, op) => { const m = new THREE.InstancedMesh(geo, mat.clone(), n); m.material.opacity = op; m.count = 0; m.frustumCulled = false; m.renderOrder = 5; this.scene.add(m); return m; };
+    this.aimDots = mk(40, 0.95); this.ghostDots = mk(40, 0.38);
+    const tri = new THREE.ConeGeometry(0.2, 0.42, 3); tri.rotateX(-Math.PI / 2); // points toward -Z
+    tri.scale(1, 0.15, 1);
+    this.arrow = new THREE.Mesh(tri, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }));
+    this.arrow.visible = false; this.arrow.renderOrder = 5; this.scene.add(this.arrow);
+    this.ghostArrow = new THREE.Mesh(tri, this.arrow.material.clone()); this.ghostArrow.material.opacity = 0.38; this.ghostArrow.visible = false; this.scene.add(this.ghostArrow);
+    // ghost trail
+    const dot = document.createElement('canvas'); dot.width = dot.height = 32; const g = dot.getContext('2d'); const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
+    this.trail = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ map: new THREE.CanvasTexture(dot), size: 0.14, transparent: true, opacity: 0.55, depthWrite: false, color: 0xfff2b0 }));
+    this.trail.frustumCulled = false; this.scene.add(this.trail);
+    // miss marker
+    this.marker = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 40), new THREE.MeshBasicMaterial({ color: 0xff4b3a, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }));
+    this.marker.rotation.x = -Math.PI / 2; this.marker.visible = false; this.scene.add(this.marker);
+  }
+
+  setDots(mesh, arrow, origin, yaw, power, colorByPower) {
+    const dir = headingDir(yaw); const len = 1.0 + power * 7.5; const sp = 0.42; const n = Math.min(40, Math.floor(len / sp));
+    const m = new THREE.Matrix4(), c = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      const d = 0.55 + i * sp; const s = 1 - i / (n * 1.4) * 0.5;
+      m.makeScale(s, 1, s); m.setPosition(origin.x + dir[0] * d, origin.y + 0.03, origin.z + dir[1] * d); mesh.setMatrixAt(i, m);
+      if (colorByPower) { c.setHSL((1 - Math.min(1, (i + 1) / Math.max(1, n)) * power) * 0.33, 0.95, 0.55); mesh.setColorAt(i, c); }
+    }
+    mesh.count = n; mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    const d = 0.55 + n * sp + 0.1;
+    arrow.position.set(origin.x + dir[0] * d, origin.y + 0.03, origin.z + dir[1] * d); arrow.rotation.y = -yaw; arrow.visible = true;
+    if (colorByPower) arrow.material.color.setHSL((1 - power) * 0.33, 0.95, 0.55);
+  }
+
+  // ---------------------------------------------------------------- view / hole management
+  loadView(n, background = false) {
+    if (this.view) { this.view.dispose(); this.view = null; }
+    this.def = buildHole(n); this.def.id = n; this.hole = n;
+    this.view = buildView(this.def, this.M, this.scene);
+    const th = this.def.theme || {};
+    this.scene.fog.color.set(th.fog ?? 0xc4dcf0);
+    this.sim.build(this.def);
+    this.resetBall();
+    const t = this.def.tee;
+    this.rig.snapTo(new THREE.Vector3(t.x, t.y + BALL_R, t.z), this.def.camYaw ?? 0);
+    this.rig.mode = 'aim';
+    this.clearTrail();
+  }
+
+  resetBall() {
+    const t = this.def.tee; this.sim.build(this.def);
+    this.ballCur.set(t.x, t.y + BALL_R, t.z); this.ballPrev.copy(this.ballCur); this.ballVel = { x: 0, y: 0, z: 0 };
+    this.ball.group.visible = true; this.ball.group.position.copy(this.ballCur); this.ball.group.scale.setScalar(1);
+    this.ball.blob.visible = true; this.marker.visible = false;
+    this.curPath = []; this.sunk = false; this.view && this.view.cup.reset();
+  }
+
+  clearTrail() { this.trail.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3)); this.lastPath = null; this.lastShot = null; this.ghostDots.count = 0; this.ghostArrow.visible = false; }
+
+  setTrailFromPath(path) {
+    const pts = []; let acc = 0, px = null, pz = null;
+    for (const p of path) { if (px !== null) { acc += Math.hypot(p[0] - px, p[2] - pz); } px = p[0]; pz = p[2]; if (pts.length === 0 || acc > 0.35) { pts.push(p[0], p[1] - BALL_R + 0.05, p[2]); acc = 0; } }
+    this.trail.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pts), 3));
+  }
+
+  async startHole(n, { intro = true } = {}) {
+    this.audio.init();
+    this.hole = n; this.attempts = 0;
+    this.loadView(n);
+    this.showScreen('hud'); this.updateHud();
+    this.hideBanner(); $('makepanel').classList.remove('on'); $('retrybtn').style.display = 'none';
+    this.timeScale = 1;
+    if (intro && Save.settings.intros) this.beginIntro(); else this.setState('aim');
+  }
+
+  setState(s) { this.state = s; this.updateHint(); }
+
+  // ---------------------------------------------------------------- intro fly-over
+  beginIntro() {
+    this.setState('intro'); this.introT = 0; const d = this.def;
+    $('intro').classList.add('on'); $('iName').textContent = `${this.hole}. ${d.title}`; $('iPete').textContent = `“${d.pete}”`;
+    $('hint').style.display = 'none';
+    const pts = [new THREE.Vector3(d.cup.x, d.cup.y, d.cup.z)];
+    for (const [x, z, y] of (d.path || []).slice().reverse()) pts.push(new THREE.Vector3(x, y ?? d.tee.y, z));
+    const fwd = headingDir(d.camYaw ?? 0); const t = d.tee;
+    pts.push(new THREE.Vector3(t.x - fwd[0] * 0.2, t.y, t.z - fwd[1] * 0.2));
+    this.introCurve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    this.introLen = 3.6 + Math.min(2.5, this.introCurve.getLength() * 0.04);
+    const cupV = new THREE.Vector3(d.cup.x, d.cup.y + 0.3, d.cup.z); this.introCup = cupV;
+    this.rig.override = (cam, dt) => this.introCam(cam, dt);
+  }
+  introCam(cam, dt) {
+    const e0 = Math.min(1, this.introT / this.introLen); const e = e0 * e0 * (3 - 2 * e0);
+    const p = this.introCurve.getPointAt(e);
+    const h = 1.6 + Math.sin(Math.min(1, e * 1.15) * Math.PI) * 5.5;
+    const target = new THREE.Vector3(p.x, p.y + h + 0.9, p.z);
+    // looking back toward the cup, ending on the real aim camera pose
+    const fwd = headingDir(this.rig.yawT); const t = this.def.tee;
+    const endPos = new THREE.Vector3(t.x - fwd[0] * this.rig.distT * Math.cos(this.rig.pitchT), t.y + BALL_R + 0.25 + this.rig.distT * Math.sin(this.rig.pitchT), t.z - fwd[1] * this.rig.distT * Math.cos(this.rig.pitchT));
+    const endLook = new THREE.Vector3(t.x + fwd[0] * 3.1, t.y + BALL_R + 0.1, t.z + fwd[1] * 3.1);
+    const blend = Math.max(0, (e0 - 0.7) / 0.3); const b = blend * blend * (3 - 2 * blend);
+    const pos = target.lerp(endPos, b);
+    const look = this.introCup.clone().lerp(endLook, b);
+    cam.position.copy(pos); cam.lookAt(look);
+  }
+  endIntro() {
+    if (this.state !== 'intro') return;
+    $('intro').classList.remove('on'); $('hint').style.display = '';
+    const t = this.def.tee; this.rig.override = null; this.rig.snapTo(new THREE.Vector3(t.x, t.y + BALL_R, t.z), this.rig.yawT);
+    this.setState('aim');
+  }
+
+  // ---------------------------------------------------------------- shooting
+  /** opts.t = obstacle clock tick to force at release (determinism for tests / recorded solutions) */
+  fire(yaw, power, opts = {}) {
+    if (this.state !== 'aim') return false;
+    this.audio.init();
+    if (opts.t !== undefined) this.sim.setClock(opts.t);
+    this.attempts++;
+    this.lastShot = { yaw, power }; this.curPath = [];
+    this.sim.shoot(yaw, power);
+    this.setState('rolling');
+    this.aim.active = false; this.aimDots.count = 0; this.arrow.visible = false;
+    $('gauge').style.display = 'none'; $('retrybtn').style.display = 'inline-block';
+    this.rig.mode = 'follow'; this.rig.snap = false;
+    this.audio.hit(power); if (Save.settings.haptics && navigator.vibrate) navigator.vibrate(12);
+    this.updateHud(); this.trail.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
+    return true;
+  }
+
+  physTick() {
+    const sim = this.sim;
+    this.ballPrev.copy(this.ballCur);
+    const nb0 = sim.bounces.length;
+    sim.step();
+    if (sim.state === 'rolling' || (sim.state === 'done' && this.state === 'rolling')) {
+      if (this.state === 'rolling') {
+        const p = sim.ballPos(), v = sim.ballVel();
+        this.ballCur.set(p.x, p.y, p.z); this.ballVel = v;
+        if (this.state === 'rolling') {
+          if ((sim.shotTicks % 4) === 0) this.curPath.push([p.x, p.y, p.z]);
+          for (let i = nb0; i < sim.bounces.length; i++) { const b = sim.bounces[i]; this.audio.bounce(b.power); if (sim.lastHit && b.power > 3) this.audio.bonk(); }
+          if (sim.surf && sim.surf.surf === 'sand' && sim.grounded && (sim.shotTicks % 5) === 0 && Math.hypot(v.x, v.z) > 1) this.fx.dust(p.x, p.y - 0.05, p.z, [0.9, 0.78, 0.5], 2, 0.8);
+        }
+      }
+      if (sim.state === 'done' && this.state === 'rolling') this.resolve();
+    }
+  }
+
+  resolve() {
+    const sim = this.sim; const outcome = sim.outcome;
+    this.curPath.push([this.ballCur.x, this.ballCur.y, this.ballCur.z]);
+    this.lastPath = this.curPath.slice();
+    $('retrybtn').style.display = outcome === 'make' ? 'none' : 'inline-block';
+    if (outcome === 'make') this.onMake(); else this.onMiss();
+    const w = this.shotWaiters; this.shotWaiters = []; w.forEach(f => f(outcome));
+  }
+
+  onMake() {
+    this.setState('make'); this.makeT = 0;
+    const def = this.def, c = def.cup;
+    const stars = Save.recordMake(this.hole, this.attempts);
+    this.lastStars = stars; this.sunk = true;
+    this.ballCur.set(c.x, c.y + BALL_R, c.z);
+    this.timeScale = 0.4; this.later(900, () => { if (this.state === 'make') this.timeScale = 1; });
+    this.view.cup.celebrate(); this.fx.confetti(c.x, c.y + 0.6, c.z, 190); this.fx.sparkle(c.x, c.y + 0.3, c.z, 50);
+    this.audio.clunk(); this.audio.jingle(); if (Save.settings.haptics && navigator.vibrate) navigator.vibrate([20, 40, 30, 40, 60]);
+    this.rig.mode = 'celebrate'; { const cp = this.curPath, q = cp[Math.max(0, cp.length - 8)] || [c.x, 0, c.z + 1]; let dx = q[0] - c.x, dz = q[2] - c.z; if (Math.hypot(dx, dz) < 0.3) { dx = 0; dz = 1; } this.rig.orbitBase = Math.atan2(dx, dz); this.rig.look.set(c.x, c.y + 0.6, c.z); } this.rig.orbitA = 0; this.rig.cut = true;
+    this.showMakeBanner(stars); this.updateHud();
+    this.later(1500, () => { if (this.state === 'make') { $('makepanel').classList.add('on'); $('bNext').textContent = this.hole >= HOLE_COUNT ? 'SEE RESULTS ★' : 'NEXT CHALLENGE ▶'; } });
+    this.later(1100, () => this.fx.confetti(c.x, c.y + 1.2, c.z, 80));
+  }
+
+  onMiss() {
+    const sim = this.sim, def = this.def; this.setState('miss');
+    const p = this.ballCur; const c = def.cup;
+    const d = Math.hypot(p.x - c.x, p.z - c.z); const rr = def.ringRadii;
+    let title, sub, near = false;
+    const reason = sim.reason;
+    if (reason === 'water') { title = 'Splash!'; sub = 'Pete: "Fish don\'t pay green fees."'; this.fx.splash(p.x, (def.water[0] ? def.water[0].y : p.y), p.z); this.audio.splash(); this.ball.group.visible = false; this.ball.blob.visible = false; }
+    else if (reason === 'oob') { title = sim.lastHit ? `Bonked the ${sim.lastHit}!` : 'Out of bounds!'; sub = 'Pete: "That one left the property."'; this.audio.miss(); }
+    else {
+      this.audio.miss();
+      if (d < rr[0]) { title = 'Inner ring! (almost)'; near = true; } else if (d < rr[1]) { title = 'So close!'; near = true; } else if (d < rr[2]) { title = 'So close!'; near = true; } else title = sim.lastHit ? `Bonked the ${sim.lastHit}!` : 'Rolled out!';
+      sub = d < rr[2] ? `${d.toFixed(1)} m from the cup` : `${d.toFixed(0)} m from the cup`;
+    }
+    Save.recordMiss(this.hole, near);
+    if (reason !== 'water' && reason !== 'oob') { this.marker.position.set(p.x, p.y - BALL_R + 0.03, p.z); this.marker.visible = true; this.markerT = 0; }
+    this.showMissBanner(title, sub);
+    this.missTimer = 1.25;
+    this.updateHud();
+  }
+
+  retry() {
+    if (this.state === 'intro') { this.endIntro(); return; }
+    if (this.state !== 'rolling' && this.state !== 'miss' && this.state !== 'make' && this.state !== 'aim') return;
+    if (this.state === 'rolling') { this.curPath.push([this.ballCur.x, this.ballCur.y, this.ballCur.z]); this.lastPath = this.curPath.slice(); }
+    this.timeouts.forEach(clearTimeout); this.timeouts = [];
+    this.hideBanner(); $('makepanel').classList.remove('on'); $('retrybtn').style.display = 'none';
+    this.timeScale = 1; this.resetBall();
+    this.rig.mode = 'aim'; this.rig.override = null;
+    const t = this.def.tee;
+    this.rig.yawT = this.lastShot && Save.settings.follow === false ? this.rig.yawT : (this.def.camYaw ?? 0);
+    this.rig.focus.set(t.x, t.y + BALL_R, t.z); this.rig.snap = false;
+    if (this.lastPath) this.setTrailFromPath(this.lastPath);
+    this.setState('aim'); this.updateHud();
+  }
+
+  later(ms, f) { this.timeouts.push(setTimeout(f, ms)); }
+
+  // ---------------------------------------------------------------- HUD / UI
+  showScreen(name) {
+    for (const id of ['title', 'select', 'hud', 'results', 'intro', 'loading']) { const el = $(id); if (el) el.classList.toggle('on', id === name || (name === 'hud' && id === 'hud')); }
+    this.screen = name;
+  }
+  toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(this._tt); this._tt = setTimeout(() => t.style.display = 'none', 1800); }
+  updateHint() {
+    const h = $('hint'); if (!h) return;
+    h.textContent = this.state === 'aim' ? (this.attempts === 0 ? 'Drag back from the ball to aim · drag elsewhere to look around' : 'Go again — one shot at a time') : '';
+    $('gauge').style.display = 'none';
+  }
+  starsStr(n, total = 3) { return '★'.repeat(n) + '<span class="off">' + '☆'.repeat(total - n) + '</span>'; }
+  updateHud() {
+    const c = Save.ch(this.hole);
+    $('hName').textContent = `Challenge ${this.hole}/${HOLE_COUNT} · ${this.def.title}`;
+    $('hAtt').textContent = `Attempts: ${this.attempts}`;
+    $('hStar').innerHTML = c.stars ? `Best ${this.starsStr(c.stars)}` : 'Best ★ –';
+  }
+  showMakeBanner(stars) {
+    const first = this.attempts === 1; const b = $('banner'); b.style.display = 'block';
+    const quip = this.def.quipMake || MAKE_QUIPS[(this.hole + this.attempts) % MAKE_QUIPS.length];
+    b.innerHTML = `<div class="big pop">${first ? 'LUCKY SHOT!' : 'NAILED IT!'}</div><div class="stars pop" style="animation-delay:.25s">${this.starsStr(stars)}</div><div class="att">Made on attempt ${this.attempts}${first ? ' — first try!' : ''}</div><div class="quip pop" style="animation-delay:.45s">${quip}</div>`;
+  }
+  showMissBanner(title, sub) {
+    const b = $('banner'); b.style.display = 'block';
+    b.innerHTML = `<div class="big miss pop">${title}</div><div class="quip pop" style="animation-delay:.1s">${sub}</div>`;
+  }
+  hideBanner() { $('banner').style.display = 'none'; $('banner').innerHTML = ''; }
+
+  buildSelect() {
+    const g = $('grid'); g.innerHTML = '';
+    for (let n = 1; n <= HOLE_COUNT; n++) {
+      const c = Save.ch(n), un = Save.isUnlocked(n); const meta = buildHole(n);
+      const d = document.createElement('div'); d.className = 'card' + (un ? '' : ' locked'); d.dataset.n = n;
+      d.innerHTML = `<div class="num">${n}</div><div class="ic">${EMOJI[n - 1]}</div><div class="nm">${meta.title}</div><div class="st">${c.stars ? this.starsStr(c.stars) : (un ? '<span class="off">☆☆☆</span>' : '')}</div><div class="bt">${c.best ? `best: ${c.best} ${c.best === 1 ? 'try' : 'tries'}` : (un ? 'not cleared' : '')}</div>${un ? '' : '<div class="lock">🔒</div>'}`;
+      if (un) d.addEventListener('click', () => { this.audio.init(); this.audio.ui(); this.startHole(n); });
+      g.appendChild(d);
+    }
+    const t = Save.totals(); $('selsub').textContent = `★ ${t.stars}/27 · ${t.cleared}/9 cleared — one shot, miss and go again`;
+  }
+  openSelect() {
+    this.buildSelect(); this.showScreen('select'); this.state = 'select'; this.menuReturn = 'select';
+    this.aimDots.count = 0; this.arrow.visible = false; this.ghostDots.count = 0; this.ghostArrow.visible = false;
+    if (this.def.id !== 1 || !this.view) this.loadView(1, true);
+    this.rig.override = null; this.rig.mode = 'aim';
+  }
+  openTitle() {
+    this.showScreen('title'); this.state = 'title'; this.timeouts.forEach(clearTimeout); this.timeScale = 1;
+    this.aimDots.count = 0; this.arrow.visible = false; this.ghostDots.count = 0; this.ghostArrow.visible = false; this.marker.visible = false;
+    this.rig.override = null; this.hideBanner(); $('makepanel').classList.remove('on');
+    if (this.def.id !== 1) this.loadView(1, true);
+  }
+  openResults() {
+    this.timeouts.forEach(clearTimeout);
+    const body = $('rbody'); body.innerHTML = '';
+    for (let n = 1; n <= HOLE_COUNT; n++) { const c = Save.ch(n); const m = buildHole(n); const tr = document.createElement('tr'); tr.innerHTML = `<td>${n}</td><td>${m.title}</td><td>${c.best || '–'}</td><td class="s">${c.stars ? '★'.repeat(c.stars) + '☆'.repeat(3 - c.stars) : '–'}</td>`; body.appendChild(tr); }
+    const t = Save.totals();
+    $('rtot').innerHTML = `<div><b>${t.stars}/27</b>stars</div><div><b>${t.attempts || '–'}</b>total attempts</div><div><b>${t.first}</b>first-try makes</div><div><b>${t.near}</b>near misses</div>`;
+    $('rtitle').textContent = `“${Save.ratingTitle()}”`;
+    this.showScreen('results'); this.state = 'results'; this.hideBanner(); $('makepanel').classList.remove('on');
+  }
+  openSettings() { this.syncSettings(); $('settings').classList.add('on'); this.prevAudio = true; }
+  syncSettings() { document.querySelectorAll('#settings .tg').forEach(t => t.classList.toggle('on', !!Save.settings[t.dataset.k])); }
+
+  bindUI() {
+    const tap = (id, fn) => { const el = $(id); el.addEventListener('click', (e) => { e.preventDefault(); this.audio.init(); this.audio.ui(); fn(e); }); };
+    tap('bPlay', () => { let n = 1; for (let i = 1; i <= HOLE_COUNT; i++) { if (Save.isUnlocked(i) && !Save.ch(i).cleared) { n = i; break; } n = i; } this.startHole(n); });
+    tap('bSelect', () => this.openSelect());
+    tap('bResultsT', () => this.openResults()); tap('bSettingsT', () => this.openSettings());
+    tap('bSelBack', () => this.openTitle()); tap('bSelRes', () => this.openResults()); tap('bSelSet', () => this.openSettings());
+    tap('bGear', () => this.openSettings()); tap('bMenu', () => this.openSelect());
+    tap('bRecenter', () => this.recenter());
+    tap('retrybtn', () => this.retry());
+    tap('bNext', () => { if (this.hole >= HOLE_COUNT) this.openResults(); else this.startHole(this.hole + 1); });
+    tap('bReplay', () => this.startHole(this.hole, { intro: false })); tap('bToSel', () => this.openSelect());
+    tap('bRSel', () => this.openSelect()); tap('bRAgain', () => this.startHole(1));
+    let armed = false; const rr = (id) => { const el = $(id); el.addEventListener('click', () => { if (!armed) { armed = true; el.textContent = 'Tap again to confirm'; setTimeout(() => { armed = false; el.textContent = 'Reset progress'; }, 2500); return; } armed = false; el.textContent = 'Reset progress'; Save.resetProgress(); this.toast('Progress reset'); this.syncSettings(); if (this.screen === 'results') this.openResults(); if (this.screen === 'select') this.buildSelect(); if (this.screen === 'hud') this.openSelect(); }); };
+    rr('bResetProg'); rr('bRReset');
+    tap('bSetClose', () => { $('settings').classList.remove('on'); if (this.screen === 'select') this.buildSelect(); });
+    document.querySelectorAll('#settings .tg').forEach(t => t.addEventListener('click', () => {
+      const k = t.dataset.k; Save.set(k, !Save.settings[k]); this.syncSettings();
+      if (k === 'sound') { this.audio.init(); this.audio.setEnabled(Save.settings.sound); }
+      if (k === 'ghost') this.updateGhost();
+    }));
+  }
+
+  recenter() {
+    if (!this.def) return;
+    const b = this.ballCur; const c = this.def.cup;
+    this.rig.yawT = Math.atan2(c.x - b.x, -(c.z - b.z)); this.rig.pitchT = 0.42; this.rig.distT = 4.6;
+    if (this.state === 'aim') this.rig.snap = false;
+  }
+
+  // ---------------------------------------------------------------- input
+  bindInput() {
+    const cv = $('gl'); this.ptrs = new Map(); this.pinch = null;
+    const prevent = (e) => e.preventDefault();
+    ['gesturestart', 'gesturechange', 'gestureend', 'contextmenu', 'dblclick'].forEach(ev => document.addEventListener(ev, prevent, { passive: false }));
+    document.addEventListener('touchmove', prevent, { passive: false }); document.addEventListener('touchstart', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+    cv.addEventListener('pointerdown', (e) => this.onDown(e)); cv.addEventListener('pointermove', (e) => this.onMove(e));
+    cv.addEventListener('pointerup', (e) => this.onUp(e)); cv.addEventListener('pointercancel', (e) => this.onUp(e, true));
+    cv.addEventListener('wheel', (e) => { e.preventDefault(); this.rig.zoom(e.deltaY > 0 ? 1.08 : 0.92); }, { passive: false });
+    window.addEventListener('blur', () => this.cancelAim());
+  }
+  ballScreen() {
+    const v = this.ballCur.clone(); v.y += 0; v.project(this.camera);
+    return { x: (v.x * 0.5 + 0.5) * this.W, y: (-v.y * 0.5 + 0.5) * this.H };
+  }
+  cancelAim() { this.aim.active = false; this.aimDots.count = 0; this.arrow.visible = false; $('gauge').style.display = 'none'; this.ptrs.forEach(p => { if (p.mode === 'aim') p.mode = 'dead'; }); }
+  onDown(e) {
+    e.preventDefault(); this.audio.init();
+    try { e.target.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    if (this.state === 'intro') { this.endIntro(); return; }
+    if (this.state === 'title' || this.state === 'select') return;
+    const p = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, mode: 'orbit', id: e.pointerId, t: performance.now() };
+    if (this.state === 'aim' && !this.aim.active && this.ptrs.size === 0) {
+      const b = this.ballScreen(); const grab = Math.max(70, Math.min(110, this.H * 0.12));
+      if (Math.hypot(e.clientX - b.x, e.clientY - b.y) <= grab) { p.mode = 'aim'; p.bx = b.x; p.by = b.y; this.aim.active = true; this.aim.power = 0; this.aim.yaw = this.rig.yaw; }
+    }
+    this.ptrs.set(e.pointerId, p);
+    const orb = [...this.ptrs.values()].filter(q => q.mode === 'orbit');
+    if (orb.length === 2) this.pinch = { d: Math.hypot(orb[0].x - orb[1].x, orb[0].y - orb[1].y) };
+  }
+  onMove(e) {
+    const p = this.ptrs.get(e.pointerId); if (!p) return;
+    e.preventDefault();
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (p.mode === 'orbit') {
+      const orb = [...this.ptrs.values()].filter(q => q.mode === 'orbit');
+      if (orb.length === 2 && this.pinch) { const d = Math.hypot(orb[0].x - orb[1].x, orb[0].y - orb[1].y); if (this.pinch.d > 0) this.rig.zoom(this.pinch.d / Math.max(10, d)); this.pinch.d = d; }
+      else if (this.state === 'aim' || this.state === 'rolling' || this.state === 'miss' || this.state === 'make') { this.rig.orbit(-dx * 0.0062, dy * 0.0016); this.rig.mode === 'follow' && (this.manualOrbit = performance.now()); }
+    } else if (p.mode === 'aim') this.updateAim(p);
+  }
+  updateAim(p) {
+    const dx = p.x - p.sx, dy = p.y - p.sy; const len = Math.hypot(dx, dy);
+    const dead = 14, max = Math.max(120, Math.min(210, this.H * 0.26));
+    const pw = Math.max(0, Math.min(1, (len - dead) / (max - dead)));
+    // direction opposite to the pull relative to the camera; pulling straight down = straight ahead
+    const off = len < dead ? 0 : Math.atan2(-dx, dy);
+    this.aim.yaw = this.rig.yaw + off; this.aim.power = pw; this.aim.len = len; this.aim.sx = p.sx; this.aim.sy = p.sy; this.aim.x = p.x; this.aim.y = p.y;
+    this.aim.cancel = len < dead;
+  }
+  onUp(e, cancelled = false) {
+    const p = this.ptrs.get(e.pointerId); if (!p) return;
+    this.ptrs.delete(e.pointerId);
+    const orb = [...this.ptrs.values()].filter(q => q.mode === 'orbit'); if (orb.length < 2) this.pinch = null;
+    if (p.mode === 'aim') {
+      const a = this.aim; a.active = false; this.aimDots.count = 0; this.arrow.visible = false; $('gauge').style.display = 'none';
+      if (!cancelled && this.state === 'aim' && a.power > 0.03 && !a.cancel) this.fire(a.yaw, a.power);
+      else this.updateGhost();
+    }
+  }
+
+  updateGhost() {
+    if (this.state !== 'aim' || !Save.settings.ghost || !this.lastShot) { this.ghostDots.count = 0; this.ghostArrow.visible = false; return; }
+    const t = this.def.tee; this.setDots(this.ghostDots, this.ghostArrow, { x: t.x, y: t.y, z: t.z }, this.lastShot.yaw, this.lastShot.power, false);
+  }
+
+  // ---------------------------------------------------------------- frame
+  frame(now) {
+    const raw = (now - this.last) / 1000; this.last = now; let dt = Math.max(0, Math.min(raw, 0.1)); this.tAbs += dt;
+    this.frames++; if (raw > 0) this.fpsAvg += ((1 / raw) - this.fpsAvg) * 0.08;
+    if (this.frames % 90 === 0 && this.fpsAvg < 40 && this.dpr > 1) { this.dpr = Math.max(1, this.dpr - 0.25); this.renderer.setPixelRatio(this.dpr); this.resize(); }
+    this.update(dt);
+    this.renderer.render(this.scene, this.camera);
+    this.drawFx2d();
+  }
+
+  update(dt) {
+    const sim = this.sim; if (!sim || !this.def) return;
+    // fixed-step physics (obstacles keep running while aiming so timing matters)
+    this.acc += dt * this.timeScale; let n = 0;
+    while (this.acc >= DT && n < 24) { this.physTick(); this.acc -= DT; n++; }
+    if (n === 24) this.acc = 0;
+    const alpha = Math.min(1, this.acc / DT);
+
+    // state timers
+    if (this.state === 'intro') { this.introT += dt; if (this.introT >= this.introLen) this.endIntro(); }
+    if (this.state === 'miss') { this.missTimer -= dt; if (this.missTimer <= 0) this.retry(); }
+    if (this.state === 'make') this.makeT += dt;
+    if (this.state === 'title' || this.state === 'select') { this.titleOrbit += dt * 0.12; this.titleCam(); }
+
+    // ball visual
+    const b = this.ball.group;
+    if (this.state === 'rolling' || this.state === 'make' || this.state === 'miss') {
+      b.position.lerpVectors(this.ballPrev, this.ballCur, this.state === 'rolling' ? alpha : 1);
+    } else b.position.copy(this.ballCur);
+    if (this.sunk) { const k = Math.min(1, this.makeT / 0.35); const c = this.def.cup; b.position.set(c.x, c.y + BALL_R - k * 0.28, c.z); b.scale.setScalar(1 - k * 0.15); }
+    const v = this.ballVel; const sp = Math.hypot(v.x, v.z);
+    if (this.state === 'rolling' && sp > 0.01) { const ax = new THREE.Vector3(v.z, 0, -v.x).normalize(); this.ball.mesh.rotateOnWorldAxis(ax, sp * dt * this.timeScale / BALL_R); }
+    // blob shadow follows the ground under the ball
+    const g = this.groundBelow(b.position);
+    this.ball.blob.position.set(b.position.x, g + 0.012, b.position.z); const hgt = Math.max(0, b.position.y - BALL_R - g);
+    this.ball.blob.scale.setScalar(Math.max(0.5, 1 - hgt * 0.25)); this.ball.blob.material.opacity = Math.max(0.06, 0.26 - hgt * 0.08);
+    this.ball.blob.visible = b.visible && !this.sunk;
+    this.ball.blob.rotation.x = -Math.PI / 2;
+    if (this.marker.visible) { this.markerT = (this.markerT || 0) + dt; const s = 1 + 0.25 * Math.sin(this.markerT * 9); this.marker.scale.setScalar(s); }
+    // rolling audio
+    this.audio.setRoll(this.state === 'rolling' && sim.grounded ? sp : 0, sim.surf && sim.surf.surf);
+
+    // aim visuals
+    if (this.state === 'aim') {
+      const t = this.def.tee;
+      if (this.aim.active && !this.aim.cancel && this.aim.power > 0) {
+        this.setDots(this.aimDots, this.arrow, { x: t.x, y: t.y, z: t.z }, this.aim.yaw, this.aim.power, true);
+        $('gauge').style.display = 'block'; const pc = Math.round(this.aim.power * 100); $('gpct').textContent = `${pc}%`; $('gfill').style.width = `${pc}%`;
+      } else { this.aimDots.count = 0; this.arrow.visible = false; $('gauge').style.display = this.aim.active ? 'block' : 'none'; if (this.aim.active) { $('gpct').textContent = '0%'; $('gfill').style.width = '0%'; } }
+      if (!this.aim.active) this.updateGhost();
+    }
+
+    // camera
+    if (this.state !== 'title' && this.state !== 'select') {
+      if (this.state === 'rolling' && !Save.settings.follow) this.rig.mode = 'aim';
+      this.rig.update(dt, this.state === 'aim' ? new THREE.Vector3(this.def.tee.x, this.def.tee.y + BALL_R, this.def.tee.z) : b.position, this.state === 'rolling' ? v : null, { follow: Save.settings.follow, cup: this.def.cup });
+    }
+    followSun(this.lights.sun, this.state === 'title' || this.state === 'select' ? new THREE.Vector3(this.def.tee.x, this.def.tee.y, this.def.tee.z - 8) : this.camera.position.clone().lerp(b.position, 0.6));
+    if (this.view) this.view.update(this.tAbs, dt, sim);
+    this.fx.update(dt);
+    // fog/sky follow
+    this.camera.updateMatrixWorld();
+  }
+
+  groundBelow(p) {
+    const R = RAPIER; const ray = new R.Ray({ x: p.x, y: p.y, z: p.z }, { x: 0, y: -1, z: 0 });
+    const h = this.sim.world.castRay(ray, 12, true, undefined, undefined, this.sim.ballCol);
+    return h ? p.y - h.timeOfImpact : p.y - 3;
+  }
+
+  titleCam() {
+    const d = this.def, cam = this.camera; const c = d.cup, t = d.tee;
+    const mx = (c.x + t.x) / 2, mz = (c.z + t.z) / 2; const a = this.titleOrbit + 0.6; const r = 9;
+    cam.position.set(mx + Math.sin(a) * r, 3.4 + Math.sin(this.titleOrbit * 1.7) * 0.4, mz + Math.cos(a) * r * 1.4); cam.lookAt(mx, 0.3, mz);
+  }
+
+  drawFx2d() {
+    const g = this.fxc; const s = this.fxScale || 1;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.fx2d.width, this.fx2d.height);
+    const a = this.aim;
+    if (this.state === 'aim' && a.active && a.len > 4) {
+      g.setTransform(s, 0, 0, s, 0, 0);
+      const x0 = a.sx, y0 = a.sy, x1 = a.x, y1 = a.y;
+      g.lineCap = 'round'; g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 9; g.beginPath(); g.moveTo(x0, y0 + 2); g.lineTo(x1, y1 + 2); g.stroke();
+      const col = a.cancel ? 'rgba(255,255,255,.6)' : `hsl(${(1 - a.power) * 110},95%,58%)`;
+      g.strokeStyle = col; g.lineWidth = 6; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+      g.beginPath(); g.arc(x0, y0, 12, 0, 7); g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 3; g.stroke();
+      g.beginPath(); g.arc(x1, y1, 16, 0, 7); g.fillStyle = col; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 3; g.stroke();
+    }
+  }
+
+  // ---------------------------------------------------------------- debug / test hooks
+  api() {
+    const self = this;
+    const clockTick = (o) => (o && o.t !== undefined ? o.t : undefined);
+    return {
+      state() {
+        const sv = Save.ch(self.hole || 1);
+        return { screen: self.screen, state: self.state, hole: self.hole, attempts: self.attempts, outcome: self.sim && self.sim.outcome, reason: self.sim && self.sim.reason,
+          ball: { x: self.ballCur.x, y: self.ballCur.y, z: self.ballCur.z }, stars: sv.stars, best: sv.best, cleared: Save.all().map(c => c.cleared), starsAll: Save.all().map(c => c.stars), bestAll: Save.all().map(c => c.best),
+          totals: Save.totals(), webgl: !!self.renderer.getContext(), clock: self.sim && self.sim.clock, last: self.lastShot, ready: true };
+      },
+      async loadHole(n, o = {}) { await self.startHole(n, { intro: !!o.intro }); if (!o.intro) { self.hideBanner(); } return self.state; },
+      /** Fire the one shot; resolves with 'make' | 'miss-rest' | 'miss-oob'. Default runs the physics instantly (turbo); {realtime:true} waits for real-time play. */
+      shoot(yaw, power, o = {}) {
+        return new Promise((res) => {
+          if (self.state === 'intro') self.endIntro();
+          if (self.state !== 'aim') self.retry();
+          if (!self.fire(yaw, power, { t: clockTick(o) })) { res('blocked'); return; }
+          self.shotWaiters.push(res);
+          if (!o.realtime) { let g = 0; while (self.state === 'rolling' && g++ < 120 * 60) self.physTick(); }
+        });
+      },
+      /** Pure headless simulation on a fresh world (does not touch game state). */
+      simulate(n, yaw, power, t = 0) {
+        const s = new Sim(RAPIER); const def = buildHole(n); def.id = n; s.clock = t; s.build(def); s.shoot(yaw, power); const r = s.run(); return { outcome: r.outcome, reason: r.reason, x: r.x, y: r.y, z: r.z, ticks: r.ticks };
+      },
+      holeInfo(n) { const d = buildHole(n); return { n, title: d.title, pete: d.pete, tee: d.tee, cup: d.cup, killY: d.killY, water: d.water, kins: d.kins.map(k => ({ name: k.name, motion: k.motion })), pieces: d.pieces.length, ringRadii: d.ringRadii, solution: SOL[n] || null }; },
+      solution(n) { const s = SOL[n]; return s ? { yaw: s.yaw, power: s.power, t: s.t || 0 } : null; },
+      unlockAll() { Save.set('unlockAll', true); self.syncSettings(); if (self.screen === 'select') self.buildSelect(); return true; },
+      finishRound() { for (let n = 1; n <= HOLE_COUNT; n++) { const c = Save.ch(n); if (!c.cleared) Save.recordMake(n, 1); } self.openResults(); return Save.totals(); },
+      resetProgress() { Save.resetProgress(); return true; },
+      openSelect() { self.openSelect(); }, openResults() { self.openResults(); }, openTitle() { self.openTitle(); },
+      retry() { self.retry(); },
+      fps() { return Math.round(self.fpsAvg); },
+      camera() { return { x: self.camera.position.x, y: self.camera.position.y, z: self.camera.position.z, yaw: self.rig.yaw }; },
+      rig() { return self.rig; },
+      screenOfBall() { return self.ballScreen(); },
+      debugCam(px, py, pz, lx, ly, lz) { self.rig.override = (cam) => { cam.position.set(px, py, pz); cam.lookAt(lx, ly, lz); }; },
+      clearDebugCam() { self.rig.override = null; },
+    };
+  }
+}

@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1f5f3a">
+<title>Pete's Roadside Putt-Putt — Trick Shots</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--red:#d7352b;--cream:#fff3d0;--teal:#1d8c86;--ink:#2a1a10;--gold:#ffc83d;--green:#3fbf5a;
+  --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+html,body{margin:0;height:100%;overflow:hidden;background:#0d2a1c;overscroll-behavior:none;touch-action:none;
+  font-family:"Arial Rounded MT Bold","Trebuchet MS","Segoe UI",system-ui,sans-serif;color:var(--cream)}
+#stage{position:fixed;inset:0}
+canvas#gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+canvas#fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.screen{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;
+  padding:calc(var(--sat) + 12px) calc(var(--sar) + 12px) calc(var(--sab) + 12px) calc(var(--sal) + 12px)}
+.screen.on{display:flex}
+.pass,.pass *{pointer-events:none}.pass button,.pass .ibtn{pointer-events:auto}
+h1,h2,h3{margin:0;font-weight:900;letter-spacing:.02em}
+.logo{font-size:clamp(30px,9vw,52px);line-height:.95;text-align:center;color:var(--cream);
+  text-shadow:0 3px 0 var(--red),0 6px 0 #7b1d16,0 10px 18px rgba(0,0,0,.5);transform:rotate(-2deg)}
+.logo small{display:block;font-size:.42em;letter-spacing:.18em;color:var(--gold);text-shadow:0 2px 0 #7b1d16,0 4px 10px rgba(0,0,0,.5);margin-bottom:6px}
+.logo em{display:block;font-style:normal;font-size:.5em;letter-spacing:.14em;margin-top:8px;color:#fff;text-shadow:0 2px 0 var(--teal),0 4px 10px rgba(0,0,0,.5)}
+.btn{appearance:none;border:0;cursor:pointer;font:inherit;font-weight:900;color:#fff;background:linear-gradient(#ef5a3c,var(--red));
+  padding:14px 26px;border-radius:16px;font-size:18px;letter-spacing:.04em;box-shadow:0 5px 0 #8a1f18,0 10px 18px rgba(0,0,0,.35);
+  text-shadow:0 2px 0 rgba(0,0,0,.25);touch-action:manipulation;min-width:150px}
+.btn:active{transform:translateY(3px);box-shadow:0 2px 0 #8a1f18,0 4px 10px rgba(0,0,0,.35)}
+.btn.teal{background:linear-gradient(#34b3aa,var(--teal));box-shadow:0 5px 0 #0f5a56,0 10px 18px rgba(0,0,0,.35)}
+.btn.teal:active{box-shadow:0 2px 0 #0f5a56}
+.btn.gold{background:linear-gradient(#ffd966,#f0a800);color:#4a2a00;text-shadow:none;box-shadow:0 5px 0 #a56d00,0 10px 18px rgba(0,0,0,.35)}
+.btn.ghost{background:rgba(20,30,25,.55);box-shadow:0 3px 0 rgba(0,0,0,.35);min-width:0;padding:12px 18px;backdrop-filter:blur(6px)}
+.btn.small{padding:8px 14px;font-size:15px;min-width:0;border-radius:12px}
+.stack{display:flex;flex-direction:column;gap:14px;align-items:center;margin-top:26px}
+.row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+.panel{background:linear-gradient(rgba(40,24,12,.92),rgba(30,18,8,.94));border:3px solid var(--gold);border-radius:22px;padding:18px;
+  box-shadow:0 14px 40px rgba(0,0,0,.5);max-width:min(94vw,520px);width:100%}
+/* loading */
+#loading{background:radial-gradient(circle at 50% 40%,#2a7a4a,#0d2a1c);z-index:50}
+#loading .bar{width:min(70vw,360px);height:16px;border-radius:10px;background:rgba(0,0,0,.4);overflow:hidden;margin-top:22px;border:2px solid var(--gold)}
+#loading .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ffd966,#f0a800);transition:width .15s}
+#loadmsg{margin-top:10px;font-size:14px;opacity:.85}
+/* title */
+#title{background:linear-gradient(rgba(0,0,0,.35),rgba(0,0,0,0) 40%,rgba(0,0,0,.45))}
+/* select */
+#select{background:rgba(10,30,20,.72);backdrop-filter:blur(5px);justify-content:flex-start}
+#select h2{font-size:26px;margin:6px 0 2px;text-shadow:0 3px 0 var(--red)}
+#select .sub{opacity:.85;font-size:14px;margin-bottom:10px}
+#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;width:min(94vw,520px);flex:0 0 auto}
+.card{position:relative;aspect-ratio:3/4;border-radius:16px;border:3px solid var(--gold);background:linear-gradient(160deg,#fff3d0,#ecd9a2);
+  color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:8px 4px;cursor:pointer;
+  box-shadow:0 5px 0 #8a6a1a,0 10px 16px rgba(0,0,0,.35);touch-action:manipulation}
+.card:active{transform:translateY(2px)}
+.card .num{font-size:34px;font-weight:900;color:var(--red);line-height:1;text-shadow:0 2px 0 rgba(255,255,255,.7)}
+.card .nm{font-size:11.5px;font-weight:900;text-align:center;line-height:1.1;padding:0 2px;min-height:26px;display:flex;align-items:center}
+.card .ic{font-size:26px;line-height:1}
+.card .st{font-size:17px;letter-spacing:1px;color:#e9a400;text-shadow:0 1px 0 #7a5400;min-height:20px}
+.card .st .off{color:#c9b98a;text-shadow:none}
+.card .bt{font-size:10.5px;opacity:.75;min-height:12px}
+.card.locked{filter:grayscale(.85) brightness(.7);cursor:default}
+.card.locked .lock{position:absolute;right:8px;top:8px;font-size:22px}
+/* HUD */
+#hud{justify-content:space-between;align-items:stretch}
+#hudtop{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;width:100%}
+.pill{background:rgba(25,18,10,.72);border:2px solid rgba(255,200,61,.8);border-radius:14px;padding:6px 12px;backdrop-filter:blur(5px);box-shadow:0 4px 10px rgba(0,0,0,.35)}
+#hudinfo{font-size:13px;line-height:1.25}
+#hudinfo b{font-size:15px;color:var(--gold)}
+#hudinfo .l2{display:flex;gap:12px;margin-top:2px}
+#hudbtns{display:flex;flex-direction:column;gap:8px}
+.ibtn{width:46px;height:46px;border-radius:50%;border:2px solid rgba(255,200,61,.85);background:rgba(25,18,10,.72);color:var(--cream);font-size:22px;display:flex;
+  align-items:center;justify-content:center;cursor:pointer;backdrop-filter:blur(5px);box-shadow:0 4px 10px rgba(0,0,0,.35);touch-action:manipulation;font-family:inherit}
+.ibtn:active{transform:scale(.93)}
+#hudbot{display:flex;flex-direction:column;align-items:center;gap:10px;width:100%}
+#gauge{width:min(78vw,340px);display:none}
+#gauge .track{height:22px;border-radius:12px;background:rgba(10,10,10,.6);border:2px solid #fff;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,.4)}
+#gauge .fill{height:100%;width:0;background:linear-gradient(90deg,#3fd35a 0%,#a8e03a 35%,#ffd42a 60%,#ff8a1f 80%,#ff2b2b 100%);background-size:min(78vw,340px) 100%}
+#gauge .pct{text-align:center;font-size:22px;font-weight:900;text-shadow:0 2px 0 rgba(0,0,0,.6),0 0 8px rgba(0,0,0,.5);margin-bottom:3px}
+#hint{font-size:14px;opacity:.95;text-shadow:0 2px 6px rgba(0,0,0,.8);text-align:center;padding:0 10px}
+#retrybtn{display:none}
+/* banner */
+#banner{position:absolute;left:0;right:0;top:24%;text-align:center;pointer-events:none;display:none}
+#banner .big{font-size:clamp(38px,12vw,68px);font-weight:900;color:#fff;letter-spacing:.03em;
+  text-shadow:0 4px 0 var(--red),0 8px 0 #7b1d16,0 14px 24px rgba(0,0,0,.55);transform:rotate(-3deg)}
+#banner .big.miss{font-size:clamp(30px,9vw,48px);text-shadow:0 4px 0 #234,0 8px 18px rgba(0,0,0,.6)}
+#banner .quip{display:inline-block;margin-top:12px;background:var(--cream);color:var(--ink);padding:8px 14px;border-radius:14px;font-size:15px;font-weight:800;max-width:84vw;
+  border:3px solid var(--ink);box-shadow:0 5px 0 rgba(0,0,0,.3)}
+#banner .stars{font-size:46px;margin-top:8px;color:var(--gold);text-shadow:0 3px 0 #8a5a00,0 6px 12px rgba(0,0,0,.5);letter-spacing:4px}
+#banner .stars .off{color:rgba(255,255,255,.35);text-shadow:none}
+#banner .att{font-size:17px;font-weight:900;margin-top:4px;text-shadow:0 2px 6px rgba(0,0,0,.8)}
+.pop{animation:pop .5s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes pop{0%{transform:scale(.2) rotate(-12deg);opacity:0}100%{opacity:1}}
+#makepanel{position:absolute;left:0;right:0;bottom:calc(var(--sab) + 22px);display:none;flex-direction:column;align-items:center;gap:10px}
+#makepanel.on{display:flex}
+/* intro */
+#introcard{position:absolute;left:0;right:0;bottom:calc(var(--sab) + 26px);display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;padding:0 14px}
+#introcard .nm{font-size:clamp(26px,7.5vw,40px);font-weight:900;text-shadow:0 3px 0 var(--red),0 6px 14px rgba(0,0,0,.6);text-align:center}
+#introcard .pt{background:var(--cream);color:var(--ink);padding:10px 14px;border-radius:14px;border:3px solid var(--ink);max-width:min(90vw,420px);font-weight:800;font-size:15px;box-shadow:0 5px 0 rgba(0,0,0,.3)}
+#introcard .tap{font-size:13px;opacity:.9;text-shadow:0 2px 6px #000}
+/* results */
+#results{background:rgba(10,30,20,.82);backdrop-filter:blur(6px);justify-content:flex-start;overflow:auto}
+#results h2{font-size:30px;text-shadow:0 3px 0 var(--red);margin-top:6px}
+#rtitle{font-size:22px;color:var(--gold);margin:4px 0 8px;text-shadow:0 2px 0 #7b1d16;text-align:center}
+table.rt{width:min(94vw,500px);border-collapse:collapse;background:rgba(0,0,0,.35);border-radius:14px;overflow:hidden;font-size:14px}
+table.rt th{background:rgba(255,200,61,.22);padding:6px;text-align:left;font-size:12px;letter-spacing:.06em}
+table.rt td{padding:6px;border-top:1px solid rgba(255,255,255,.12)}
+table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
+.tot{display:flex;gap:10px;margin:10px 0;flex-wrap:wrap;justify-content:center}
+.tot div{background:rgba(0,0,0,.4);border:2px solid var(--gold);border-radius:12px;padding:6px 12px;text-align:center;font-size:12px}
+.tot b{display:block;font-size:22px;color:var(--gold)}
+/* settings */
+#settings{background:rgba(0,0,0,.6);z-index:30}
+.set{display:flex;justify-content:space-between;align-items:center;padding:10px 4px;border-bottom:1px solid rgba(255,255,255,.12);font-size:16px;font-weight:700}
+.tg{width:56px;height:30px;border-radius:16px;background:#555;position:relative;cursor:pointer;flex:none;border:2px solid #222;touch-action:manipulation}
+.tg::after{content:"";position:absolute;top:2px;left:2px;width:22px;height:22px;border-radius:50%;background:#fff;transition:left .15s}
+.tg.on{background:var(--green)}.tg.on::after{left:28px}
+#toast{position:absolute;top:calc(var(--sat) + 70px);left:50%;transform:translateX(-50%);background:rgba(0,0,0,.75);padding:8px 14px;border-radius:12px;font-size:14px;display:none;z-index:40;white-space:nowrap}
+#fpsdbg{position:absolute;left:4px;bottom:2px;font-size:10px;opacity:.5;display:none}
+</style>
+<script type="importmap">
+{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/","rapier":"./vendor/rapier.mjs"}}
+</script>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl" tabindex="-1"></canvas>
+  <canvas id="fx"></canvas>
+
+  <section id="loading" class="screen on">
+    <div class="logo"><small>PETE'S ROADSIDE</small>PUTT-PUTT<em>TRICK SHOTS</em></div>
+    <div class="bar"><i id="loadbar"></i></div>
+    <div id="loadmsg">Warming up the putters…</div>
+  </section>
+
+  <section id="title" class="screen">
+    <div class="logo"><small>EXIT 42 · SINCE 1987</small>PETE'S<br>PUTT-PUTT<em>ONE-SHOT TRICK SHOTS</em></div>
+    <div class="stack">
+      <button class="btn gold" id="bPlay">▶ PLAY</button>
+      <button class="btn teal" id="bSelect">CHALLENGES</button>
+      <div class="row"><button class="btn ghost" id="bResultsT">★ Results</button><button class="btn ghost" id="bSettingsT">⚙ Settings</button></div>
+    </div>
+  </section>
+
+  <section id="select" class="screen">
+    <h2>PICK A CHALLENGE</h2>
+    <div class="sub" id="selsub">One shot. Miss? Go again. Clear one to unlock the next.</div>
+    <div id="grid"></div>
+    <div class="row" style="margin-top:16px">
+      <button class="btn ghost" id="bSelBack">◀ Title</button>
+      <button class="btn ghost" id="bSelRes">★ Results</button>
+      <button class="btn ghost" id="bSelSet">⚙</button>
+    </div>
+  </section>
+
+  <section id="hud" class="screen pass">
+    <div id="hudtop">
+      <div id="hudinfo" class="pill"><b id="hName">–</b><div class="l2"><span id="hAtt">Attempts: 0</span><span id="hStar">★ –</span></div></div>
+      <div id="hudbtns">
+        <button class="ibtn" id="bGear" aria-label="Settings">⚙</button>
+        <button class="ibtn" id="bMenu" aria-label="Challenges">☰</button>
+        <button class="ibtn" id="bRecenter" aria-label="Recenter on hole">◎</button>
+      </div>
+    </div>
+    <div id="banner"></div>
+    <div id="hudbot">
+      <div id="hint">Drag back from the ball to aim · drag elsewhere to look around</div>
+      <div id="gauge"><div class="pct" id="gpct">0%</div><div class="track"><div class="fill" id="gfill"></div></div></div>
+      <button class="btn small ghost" id="retrybtn">↺ Retry now</button>
+    </div>
+    <div id="makepanel" class="pass">
+      <button class="btn gold" id="bNext">NEXT CHALLENGE ▶</button>
+      <div class="row"><button class="btn teal small" id="bReplay">↺ Replay</button><button class="btn ghost small" id="bToSel">Challenges</button></div>
+    </div>
+  </section>
+
+  <section id="intro" class="screen pass" style="justify-content:flex-end">
+    <div id="introcard"><div class="nm" id="iName"></div><div class="pt" id="iPete"></div><div class="tap">tap to skip</div></div>
+  </section>
+
+  <section id="results" class="screen">
+    <h2>PETE'S SCORECARD</h2>
+    <div id="rtitle"></div>
+    <div class="tot" id="rtot"></div>
+    <table class="rt"><thead><tr><th>#</th><th>Challenge</th><th>Tries</th><th>Stars</th></tr></thead><tbody id="rbody"></tbody></table>
+    <div class="row" style="margin:14px 0 8px">
+      <button class="btn teal small" id="bRSel">Challenges</button>
+      <button class="btn gold small" id="bRAgain">Play again</button>
+      <button class="btn ghost small" id="bRReset">Reset progress</button>
+    </div>
+  </section>
+
+  <section id="settings" class="screen">
+    <div class="panel">
+      <h2 style="margin-bottom:6px">SETTINGS</h2>
+      <div class="set"><span>Sound</span><div class="tg" data-k="sound"></div></div>
+      <div class="set"><span>Auto-follow camera</span><div class="tg" data-k="follow"></div></div>
+      <div class="set"><span>Ghost aim (last shot)</span><div class="tg" data-k="ghost"></div></div>
+      <div class="set"><span>Vibration</span><div class="tg" data-k="haptics"></div></div>
+      <div class="set"><span>Fly-over intros</span><div class="tg" data-k="intros"></div></div>
+      <div class="set"><span>Unlock all challenges</span><div class="tg" data-k="unlockAll"></div></div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn ghost small" id="bResetProg">Reset progress</button>
+        <button class="btn gold small" id="bSetClose">Done</button>
+      </div>
+    </div>
+  </section>
+  <div id="toast"></div>
+  <div id="fpsdbg"></div>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
