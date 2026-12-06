@@ -13,6 +13,15 @@ import { SOL } from './solutions.js';
 import { headingDir } from './geom.js';
 
 const $ = (id) => document.getElementById(id);
+// Same stops as #gauge .fill. Sampled in sRGB so the line matches the bar at the same power.
+const POWER_RAMP = [[0, [0x3f, 0xd3, 0x5a]], [0.35, [0xa8, 0xe0, 0x3a]], [0.60, [0xff, 0xd4, 0x2a]], [0.80, [0xff, 0x8a, 0x1f]], [1, [0xff, 0x2b, 0x2b]]];
+function powerColor(t) {
+  const u = Math.max(0, Math.min(1, t));
+  let i = 1; while (i < POWER_RAMP.length - 1 && POWER_RAMP[i][0] < u) i++;
+  const [a, ca] = POWER_RAMP[i - 1], [b, cb] = POWER_RAMP[i];
+  const k = (u - a) / ((b - a) || 1);
+  return `rgb(${ca.map((v, j) => Math.round(v + (cb[j] - v) * k)).join(',')})`;
+}
 const EMOJI = ['⛳', '↪️', '🌀', '🚀', '🏜️', '🔴', '🧊', '🕳️', '🎪'];
 const MAKE_QUIPS = ["Now THAT'S roadside engineering!", "Pete would've framed that one.", "Smooth as a fresh-poured parking lot.", "Hot dog! Right in the cup!", "Don't tell the other kids I said 'nice'."];
 const MISS_QUIPS = ['Shake it off, kid.', "Pete's seen worse. Not much worse.", 'The cup moved. I swear.', 'Go again. Pete believes.'];
@@ -671,8 +680,13 @@ export class Game {
       const b = this.ballScreen(); const tip = this.toCanvas(a.x, a.y);
       const x0 = b.x, y0 = b.y, x1 = tip.x, y1 = tip.y;
       g.lineCap = 'round'; g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 9; g.beginPath(); g.moveTo(x0, y0 + 2); g.lineTo(x1, y1 + 2); g.stroke();
-      const col = a.cancel ? 'rgba(255,255,255,.6)' : `hsl(${(1 - a.power) * 110},95%,58%)`;
-      g.strokeStyle = col; g.lineWidth = 6; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+      const col = a.cancel ? 'rgba(255,255,255,.6)' : powerColor(a.power);
+      let stroke = col;
+      if (!a.cancel) {
+        stroke = g.createLinearGradient(x0, y0, x1, y1);
+        for (let i = 0; i <= 8; i++) stroke.addColorStop(i / 8, powerColor((i / 8) * a.power));
+      }
+      g.strokeStyle = stroke; g.lineWidth = 6; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
       g.beginPath(); g.arc(x0, y0, 12, 0, 7); g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 3; g.stroke();
       g.beginPath(); g.arc(x1, y1, 16, 0, 7); g.fillStyle = col; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 3; g.stroke();
     }
