@@ -108,10 +108,13 @@ h1,h2,h3{margin:0;font-weight:900;letter-spacing:.02em}
 #makepanel{position:absolute;left:0;right:0;bottom:calc(var(--sab) + 22px);display:none;flex-direction:column;align-items:center;gap:10px}
 #makepanel.on{display:flex}
 /* intro */
-#introcard{position:absolute;left:0;right:0;bottom:calc(var(--sab) + 26px);display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;padding:0 14px}
-#introcard .nm{font-size:clamp(26px,7.5vw,40px);font-weight:900;text-shadow:0 3px 0 var(--red),0 6px 14px rgba(0,0,0,.6);text-align:center}
-#introcard .pt{background:var(--cream);color:var(--ink);padding:10px 14px;border-radius:14px;border:3px solid var(--ink);max-width:min(90vw,420px);font-weight:800;font-size:15px;box-shadow:0 5px 0 rgba(0,0,0,.3)}
-#introcard .tap{font-size:13px;opacity:.9;text-shadow:0 2px 6px #000}
+#hudinfo,#hudinfo *{pointer-events:auto;cursor:pointer}
+#introcard{position:absolute;left:0;right:0;bottom:calc(var(--sab) + 18px);display:flex;flex-direction:column;align-items:center;gap:10px;pointer-events:auto;padding:0 16px}
+#introcard .nm{font-size:clamp(24px,6.5vw,34px);font-weight:900;text-shadow:0 3px 0 var(--red),0 6px 14px rgba(0,0,0,.6);text-align:center;line-height:1.05}
+#introcard .pt{background:var(--cream);color:var(--ink);padding:14px 16px;border-radius:16px;border:3px solid var(--ink);max-width:min(92vw,420px);font-weight:800;font-size:17px;line-height:1.4;text-align:center;box-shadow:0 5px 0 rgba(0,0,0,.3)}
+#introcard .tap{font-size:13px;opacity:.9;text-shadow:0 2px 6px #000;min-height:16px}
+#introcard .btn{pointer-events:auto}
+#introcard .btn:disabled{opacity:.45}
 /* results */
 #results{background:rgba(10,30,20,.82);backdrop-filter:blur(6px);justify-content:flex-start;overflow:auto}
 #results h2{font-size:30px;text-shadow:0 3px 0 var(--red);margin-top:6px}
@@ -192,7 +195,7 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
   </section>
 
   <section id="intro" class="screen pass" style="justify-content:flex-end">
-    <div id="introcard"><div class="nm" id="iName"></div><div class="pt" id="iPete"></div><div class="tap">tap to skip</div></div>
+    <div id="introcard"><div class="nm" id="iName"></div><div class="pt" id="iPete"></div><button type="button" class="btn gold" id="bIntroOk">OK</button><div class="tap" id="iTap"></div></div>
   </section>
 
   <section id="results" class="screen">

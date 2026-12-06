@@ -164,13 +164,44 @@ export class Game {
     if (intro && Save.settings.intros) this.beginIntro(); else this.setState('aim');
   }
 
+  fillClue() {
+    const d = this.def; if (!d) return;
+    $('iName').textContent = `${this.hole}. ${d.title}`;
+    $('iPete').textContent = `“${d.pete}”`;
+  }
+  /** Initial fly-over keeps the clue up until the player closes it. Reopening mid-hole does not move the camera. */
+  openClue() {
+    if (!this.def) return;
+    this.fillClue();
+    $('intro').classList.add('on');
+    this.clueOpen = true;
+    if ($('hint')) $('hint').style.display = 'none';
+    this.refreshClue();
+  }
+  refreshClue() {
+    const wait = this.state === 'intro' && this.introT < 1.6;
+    const btn = $('bIntroOk');
+    if (btn) { btn.disabled = wait; }
+    const tap = $('iTap');
+    if (tap) tap.textContent = this.state === 'intro' ? (wait ? '' : 'or tap anywhere') : 'tap the card or OK to close';
+  }
+  closeClue(force = false) {
+    if (!force && this.state === 'intro' && this.introT < 1.6) return;
+    $('intro').classList.remove('on');
+    this.clueOpen = false;
+    if ($('hint')) $('hint').style.display = '';
+    if (this.state !== 'intro') return;
+    const t = this.def.tee; this.rig.override = null; this.rig.snapTo(new THREE.Vector3(t.x, t.y + BALL_R, t.z), this.rig.yawT);
+    this.setState('aim');
+  }
+
   setState(s) { this.state = s; this.updateHint(); }
 
   // ---------------------------------------------------------------- intro fly-over
   beginIntro() {
-    this.setState('intro'); this.introT = 0; const d = this.def;
-    $('intro').classList.add('on'); $('iName').textContent = `${this.hole}. ${d.title}`; $('iPete').textContent = `“${d.pete}”`;
-    $('hint').style.display = 'none';
+    this.setState('intro'); this.introT = 0;
+    this.openClue();
+    const d = this.def;
     const pts = [new THREE.Vector3(d.cup.x, d.cup.y, d.cup.z)];
     for (const [x, z, y] of (d.path || []).slice().reverse()) pts.push(new THREE.Vector3(x, y ?? d.tee.y, z));
     const fwd = headingDir(d.camYaw ?? 0); const t = d.tee;
@@ -194,12 +225,7 @@ export class Game {
     const look = this.introCup.clone().lerp(endLook, b);
     cam.position.copy(pos); cam.lookAt(look);
   }
-  endIntro() {
-    if (this.state !== 'intro') return;
-    $('intro').classList.remove('on'); $('hint').style.display = '';
-    const t = this.def.tee; this.rig.override = null; this.rig.snapTo(new THREE.Vector3(t.x, t.y + BALL_R, t.z), this.rig.yawT);
-    this.setState('aim');
-  }
+  endIntro() { this.closeClue(true); }
 
   // ---------------------------------------------------------------- shooting
   /** opts.t = obstacle clock tick to force at release (determinism for tests / recorded solutions) */
@@ -303,6 +329,7 @@ export class Game {
   showScreen(name) {
     for (const id of ['title', 'select', 'hud', 'results', 'intro', 'loading']) { const el = $(id); if (el) el.classList.toggle('on', id === name || (name === 'hud' && id === 'hud')); }
     this.screen = name;
+    if (name !== 'hud') this.clueOpen = false;
   }
   toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(this._tt); this._tt = setTimeout(() => t.style.display = 'none', 1800); }
   updateHint() {
@@ -371,6 +398,12 @@ export class Game {
     tap('bResultsT', () => this.openResults()); tap('bSettingsT', () => this.openSettings());
     tap('bSelBack', () => this.openTitle()); tap('bSelRes', () => this.openResults()); tap('bSelSet', () => this.openSettings());
     tap('bGear', () => this.openSettings()); tap('bMenu', () => this.openSelect());
+    tap('hudinfo', () => {
+      if (this.state === 'intro' || this.clueOpen) this.closeClue();
+      else if (this.def && (this.state === 'aim' || this.state === 'rolling' || this.state === 'miss' || this.state === 'make')) this.openClue();
+    });
+    tap('bIntroOk', () => this.closeClue());
+    const card = $('introcard'); if (card) card.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#hudinfo')) return; this.closeClue(); });
     tap('piphide', () => { this.pipDismissed = true; });
     tap('pipshow', () => { this.pipDismissed = false; });
     tap('bRecenter', () => this.recenter());
@@ -519,7 +552,7 @@ export class Game {
     const alpha = Math.min(1, this.acc / DT);
 
     // state timers
-    if (this.state === 'intro') { this.introT += dt; if (this.introT >= this.introLen) this.endIntro(); }
+    if (this.state === 'intro') { this.introT += dt; this.refreshClue(); }
     if (this.state === 'miss') { this.missTimer -= dt; if (this.missTimer <= 0) this.retry(); }
     if (this.state === 'make') this.makeT += dt;
     if (this.state === 'title' || this.state === 'select') { this.titleOrbit += dt * 0.12; this.titleCam(); }
@@ -724,6 +757,8 @@ export class Game {
       finishRound() { for (let n = 1; n <= HOLE_COUNT; n++) { const c = Save.ch(n); if (!c.cleared) Save.recordMake(n, 1); } self.openResults(); return Save.totals(); },
       resetProgress() { Save.resetProgress(); return true; },
       openSelect() { self.openSelect(); }, openResults() { self.openResults(); }, openTitle() { self.openTitle(); },
+      /** Close the hole clue immediately. Tests call this instead of waiting for an auto-hide. */
+      dismissIntro() { self.endIntro(); return self.state; },
       retry() { self.retry(); },
       fps() { return Math.round(self.fpsAvg); },
       camera() { return { x: self.camera.position.x, y: self.camera.position.y, z: self.camera.position.z, yaw: self.rig.yaw }; },
