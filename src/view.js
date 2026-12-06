@@ -179,12 +179,35 @@ export function buildView(def, M, scene, opts = {}) {
   }
 
   // cup, rings, flag
-  const cupG = new THREE.Group(); cupG.position.set(def.cup.x, def.cup.y, def.cup.z); root.add(cupG);
+  // The capture point (def.cup.y) sits at the bottom of a heightfield bowl. A solid
+  // floor slab can cover that bowl — physics still captures there, but the rim and
+  // hole would be drawn under the turf. Sit the marker on the highest floor instead.
+  const floorTopAt = (x, z) => {
+    let y = -Infinity;
+    for (const p of def.pieces) {
+      if (p.role !== 'floor' || p.hidden || p.pitch) continue;
+      const c = Math.cos(p.rot || 0), s = Math.sin(p.rot || 0);
+      const dx = x - p.x, dz = z - p.z;
+      const lx = dx * c - dz * s, lz = dx * s + dz * c;
+      let top = null;
+      if (p.k === 'box') {
+        if (Math.abs(lx) <= p.sx / 2 + 1e-4 && Math.abs(lz) <= p.sz / 2 + 1e-4) top = p.y + p.sy / 2;
+      } else if (p.k === 'hf') {
+        if (Math.abs(lx) <= p.w / 2 + 1e-4 && Math.abs(lz) <= p.d / 2 + 1e-4) top = p.y + bowlHeight(p.bowls, lx, lz);
+      }
+      if (top != null && top > y) y = top;
+    }
+    return y;
+  };
+  const coverY = floorTopAt(def.cup.x, def.cup.z);
+  const cupVisY = coverY > def.cup.y + 0.008 ? coverY : def.cup.y;
+  const cupBuried = cupVisY > def.cup.y + 0.008;
+  const cupG = new THREE.Group(); cupG.position.set(def.cup.x, cupVisY, def.cup.z); root.add(cupG);
   const rr = def.ringRadii;
   const ringTex = M.makeRingTexture(rr);
   const ringGeo = track(new THREE.PlaneGeometry(rr[2] * 2 + 0.1, rr[2] * 2 + 0.1, 40, 40)); ringGeo.rotateX(-Math.PI / 2);
-  { // drape the decal over a bowl if the cup sits in one
-    const hfp = def.pieces.find(q => q.k === 'hf' && q.bowls.length && Math.abs(q.x + q.bowls[0].cx - def.cup.x) < 1.5 && Math.abs(q.z + q.bowls[0].cz - def.cup.z) < 1.5) || def.pieces.find(q => q.k === 'hf' && q.bowls.length);
+  { // drape the decal over a bowl if the cup sits in one that is not covered by a slab
+    const hfp = !cupBuried && (def.pieces.find(q => q.k === 'hf' && q.bowls.length && Math.abs(q.x + q.bowls[0].cx - def.cup.x) < 1.5 && Math.abs(q.z + q.bowls[0].cz - def.cup.z) < 1.5) || def.pieces.find(q => q.k === 'hf' && q.bowls.length));
     if (hfp) {
       const pa = ringGeo.attributes.position, c = Math.cos(hfp.rot || 0), s = Math.sin(hfp.rot || 0);
       const base = bowlHeight(hfp.bowls, (def.cup.x - hfp.x) * c - (def.cup.z - hfp.z) * s, (def.cup.x - hfp.x) * s + (def.cup.z - hfp.z) * c);
