@@ -398,8 +398,20 @@ export class Game {
     cv.addEventListener('wheel', (e) => { e.preventDefault(); this.rig.zoom(e.deltaY > 0 ? 1.08 : 0.92); }, { passive: false });
     window.addEventListener('blur', () => this.cancelAim());
   }
+  canvasBox() {
+    const el = this.fx2d || $('gl');
+    const r = el && el.getBoundingClientRect();
+    if (r && r.width > 1 && r.height > 1) return r;
+    return { left: 0, top: 0, width: this.W || 1, height: this.H || 1 };
+  }
+  /** Pointer client coords → the 2D canvas draw space (the bitmap is stretched over the canvas CSS box). */
+  toCanvas(clientX, clientY) {
+    const r = this.canvasBox();
+    return { x: (clientX - r.left) / r.width * this.W, y: (clientY - r.top) / r.height * this.H };
+  }
   ballScreen() {
-    const v = this.ballCur.clone(); v.y += 0; v.project(this.camera);
+    this.camera.updateMatrixWorld();
+    const v = this.ballCur.clone(); v.project(this.camera);
     return { x: (v.x * 0.5 + 0.5) * this.W, y: (-v.y * 0.5 + 0.5) * this.H };
   }
   cancelAim() { this.aim.active = false; this.aimDots.count = 0; this.arrow.visible = false; this.setGauge(false); this.ptrs.forEach(p => { if (p.mode === 'aim') p.mode = 'dead'; }); }
@@ -411,7 +423,8 @@ export class Game {
     const p = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, mode: 'orbit', id: e.pointerId, t: performance.now() };
     if (this.state === 'aim' && !this.aim.active && this.ptrs.size === 0) {
       const b = this.ballScreen(); const grab = Math.max(70, Math.min(110, this.H * 0.12));
-      if (Math.hypot(e.clientX - b.x, e.clientY - b.y) <= grab) { p.mode = 'aim'; p.bx = b.x; p.by = b.y; this.aim.active = true; this.aim.power = 0; this.aim.yaw = this.rig.yaw; this.aim.yawOff = 0; this.aim.yawTarget = 0; this.aim.x = e.clientX; this.aim.y = e.clientY; }
+      const at = this.toCanvas(e.clientX, e.clientY);
+      if (Math.hypot(at.x - b.x, at.y - b.y) <= grab) { p.mode = 'aim'; p.bx = b.x; p.by = b.y; this.aim.active = true; this.aim.power = 0; this.aim.yaw = this.rig.yaw; this.aim.yawOff = 0; this.aim.yawTarget = 0; this.aim.x = e.clientX; this.aim.y = e.clientY; }
     }
     this.ptrs.set(e.pointerId, p);
     const orb = [...this.ptrs.values()].filter(q => q.mode === 'orbit');
@@ -562,20 +575,23 @@ export class Game {
     const label = $('piplabel');
     if (label) label.textContent = this.def.kins.map(k => k.name).join(' · ');
     this.framePipCamera();
-    const r = this.renderer, pr = r.getPixelRatio();
+    const r = this.renderer;
     const box = frame.getBoundingClientRect();
+    const host = this.canvasBox();
     const b = 3;
-    const iw = Math.max(8, box.width - b * 2), ih = Math.max(8, box.height - b * 2);
-    const x = Math.round((box.left + b) * pr);
-    const y = Math.round((this.H - (box.top + b) - ih) * pr);
-    const w = Math.round(iw * pr), h = Math.round(ih * pr);
+    // setViewport is in logical pixels; Three multiplies by the pixel ratio itself.
+    const x = (box.left + b - host.left) / host.width * this.W;
+    const yTop = (box.top + b - host.top) / host.height * this.H;
+    const iw = Math.max(8, (box.width - b * 2) / host.width * this.W);
+    const ih = Math.max(8, (box.height - b * 2) / host.height * this.H);
+    const y = this.H - yTop - ih;
     this.pipCam.aspect = iw / ih; this.pipCam.updateProjectionMatrix();
     if (!this._clearHold) this._clearHold = new THREE.Color();
     const prevA = r.getClearAlpha();
     r.getClearColor(this._clearHold);
     r.autoClear = false;
     r.setScissorTest(true);
-    r.setViewport(x, y, w, h); r.setScissor(x, y, w, h);
+    r.setViewport(x, y, iw, ih); r.setScissor(x, y, iw, ih);
     r.setClearColor(0x102018, 1); r.clear(true, true);
     r.setClearColor(this._clearHold, prevA);
     r.render(this.scene, this.pipCam);
@@ -650,7 +666,10 @@ export class Game {
     const a = this.aim;
     if (this.state === 'aim' && a.active && a.len > 4) {
       g.setTransform(s, 0, 0, s, 0, 0);
-      const x0 = a.sx, y0 = a.sy, x1 = a.x, y1 = a.y;
+      // The gesture may begin anywhere in the grab radius, and the camera can move while dragging.
+      // Re-project the ball every frame so the band starts on it, not at the first touch.
+      const b = this.ballScreen(); const tip = this.toCanvas(a.x, a.y);
+      const x0 = b.x, y0 = b.y, x1 = tip.x, y1 = tip.y;
       g.lineCap = 'round'; g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 9; g.beginPath(); g.moveTo(x0, y0 + 2); g.lineTo(x1, y1 + 2); g.stroke();
       const col = a.cancel ? 'rgba(255,255,255,.6)' : `hsl(${(1 - a.power) * 110},95%,58%)`;
       g.strokeStyle = col; g.lineWidth = 6; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
