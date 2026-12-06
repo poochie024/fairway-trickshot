@@ -49,5 +49,6 @@ export class Audio {
   bonk() { this.tone(210, 0.15, 'square', 0.18, -120); this.noiseBurst(0.05, 900, 0.2); }
   miss() { this.tone(300, 0.22, 'triangle', 0.22, -140); this.tone(220, 0.3, 'triangle', 0.2, -100, 0.16); }
   ui() { this.tone(660, 0.07, 'square', 0.08, 120); }
+  tick() { this.tone(740, 0.045, 'square', 0.045, 80); }
   whoosh() { this.noiseBurst(0.35, 500, 0.2, 0.4, 'bandpass'); }
 }

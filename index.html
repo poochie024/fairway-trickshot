@@ -83,6 +83,15 @@ h1,h2,h3{margin:0;font-weight:900;letter-spacing:.02em}
   color:#fff;background:rgba(25,18,10,.82);border:3px solid var(--gold);
   text-shadow:0 2px 0 rgba(0,0,0,.55);box-shadow:0 6px 16px rgba(0,0,0,.45)}
 #hint{font-size:14px;opacity:.95;text-shadow:0 2px 6px rgba(0,0,0,.8);text-align:center;padding:0 10px}
+#pipframe{position:absolute;left:10px;top:188px;width:156px;height:112px;display:none;z-index:6;pointer-events:none;
+  border:3px solid var(--gold);border-radius:14px;box-shadow:0 6px 16px rgba(0,0,0,.5);overflow:hidden}
+#pipframe.beat{border-color:#fff;box-shadow:0 0 0 2px var(--gold),0 6px 16px rgba(0,0,0,.5)}
+#piplabel{position:absolute;left:6px;bottom:5px;font-size:11px;font-weight:900;letter-spacing:.04em;
+  background:rgba(12,8,4,.72);padding:2px 7px;border-radius:8px;pointer-events:none}
+#piphide,#pipshow{pointer-events:auto;touch-action:manipulation}
+#piphide{position:absolute;right:4px;top:4px;width:22px;height:22px;border:0;border-radius:50%;padding:0;
+  background:rgba(12,8,4,.72);color:#fff;font-size:13px;font-weight:900;line-height:22px}
+#pipshow{position:absolute;left:10px;top:188px;display:none;z-index:6;font-size:13px;font-weight:900;padding:6px 10px}
 #retrybtn{display:none}
 /* banner */
 #banner{position:absolute;left:0;right:0;top:24%;text-align:center;pointer-events:none;display:none}
@@ -167,6 +176,8 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
         <button class="ibtn" id="bRecenter" aria-label="Recenter on hole">◎</button>
       </div>
     </div>
+    <div id="pipframe"><button type="button" id="piphide" aria-label="Hide timing view">✕</button><div id="piplabel">Timing</div></div>
+    <button type="button" id="pipshow" class="pill">Timing</button>
     <div id="gpct">0%</div>
     <div id="banner"></div>
     <div id="hudbot">
@@ -204,6 +215,7 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
       <div class="set"><span>Ghost aim (last shot)</span><div class="tg" data-k="ghost"></div></div>
       <div class="set"><span>Vibration</span><div class="tg" data-k="haptics"></div></div>
       <div class="set"><span>Fly-over intros</span><div class="tg" data-k="intros"></div></div>
+      <div class="set"><span>Timing preview</span><div class="tg" data-k="timingView"></div></div>
       <div class="set"><span>Unlock all challenges</span><div class="tg" data-k="unlockAll"></div></div>
       <div class="row" style="margin-top:14px">
         <button class="btn ghost small" id="bResetProg">Reset progress</button>

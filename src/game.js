@@ -41,7 +41,9 @@ export class Game {
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.1, 400);
+    this.pipCam = new THREE.PerspectiveCamera(42, 150 / 106, 0.08, 80);
     this.rig = new CamRig(this.camera);
+    this.pipDismissed = false;
     onProgress(0.05, 'Physics…');
     await RAPIER.init();
     this.sim = new Sim(RAPIER);
@@ -116,6 +118,7 @@ export class Game {
     if (this.view) { this.view.dispose(); this.view = null; }
     this.def = buildHole(n); this.def.id = n; this.hole = n;
     this.view = buildView(this.def, this.M, this.scene);
+    this.pipDismissed = false;
     const th = this.def.theme || {};
     this.scene.fog.color.set(th.fog ?? 0xc4dcf0);
     this.sim.build(this.def);
@@ -295,7 +298,8 @@ export class Game {
   toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(this._tt); this._tt = setTimeout(() => t.style.display = 'none', 1800); }
   updateHint() {
     const h = $('hint'); if (!h) return;
-    h.textContent = this.state === 'aim' ? (this.attempts === 0 ? 'Drag back from the ball to aim · drag elsewhere to look around' : 'Go again — one shot at a time') : '';
+    const timed = this.state === 'aim' && this.def && this.def.kins.length;
+    h.textContent = this.state === 'aim' ? (timed ? 'Watch the timing window, then drag back from the ball' : (this.attempts === 0 ? 'Drag back from the ball to aim · drag elsewhere to look around' : 'Go again — one shot at a time')) : '';
     this.setGauge(false);
   }
   starsStr(n, total = 3) { return '★'.repeat(n) + '<span class="off">' + '☆'.repeat(total - n) + '</span>'; }
@@ -358,6 +362,8 @@ export class Game {
     tap('bResultsT', () => this.openResults()); tap('bSettingsT', () => this.openSettings());
     tap('bSelBack', () => this.openTitle()); tap('bSelRes', () => this.openResults()); tap('bSelSet', () => this.openSettings());
     tap('bGear', () => this.openSettings()); tap('bMenu', () => this.openSelect());
+    tap('piphide', () => { this.pipDismissed = true; });
+    tap('pipshow', () => { this.pipDismissed = false; });
     tap('bRecenter', () => this.recenter());
     tap('retrybtn', () => this.retry());
     tap('bNext', () => { if (this.hole >= HOLE_COUNT) this.openResults(); else this.startHole(this.hole + 1); });
@@ -370,6 +376,7 @@ export class Game {
       const k = t.dataset.k; Save.set(k, !Save.settings[k]); this.syncSettings();
       if (k === 'sound') { this.audio.init(); this.audio.setEnabled(Save.settings.sound); }
       if (k === 'ghost') this.updateGhost();
+      if (k === 'timingView' && Save.settings.timingView) this.pipDismissed = false;
     }));
   }
 
@@ -477,6 +484,7 @@ export class Game {
     if (this.frames % 90 === 0 && this.fpsAvg < 40 && this.dpr > 1) { this.dpr = Math.max(1, this.dpr - 0.25); this.renderer.setPixelRatio(this.dpr); this.resize(); }
     this.update(dt);
     this.renderer.render(this.scene, this.camera);
+    this.renderPip();
     this.drawFx2d();
   }
 
@@ -536,9 +544,92 @@ export class Game {
     }
     followSun(this.lights.sun, this.state === 'title' || this.state === 'select' ? new THREE.Vector3(this.def.tee.x, this.def.tee.y, this.def.tee.z - 8) : this.camera.position.clone().lerp(b.position, 0.6));
     if (this.view) this.view.update(this.tAbs, dt, sim);
+    if (this.state === 'aim') this.timingBeat();
     this.fx.update(dt);
     // fog/sky follow
     this.camera.updateMatrixWorld();
+  }
+
+  /** Live inset of moving obstacles so a timed release can be judged by eye. The aim camera stays put. */
+  renderPip() {
+    const frame = $('pipframe'), showBtn = $('pipshow');
+    const timed = !!(this.def && this.def.kins.length);
+    const allow = timed && Save.settings.timingView !== false && this.state === 'aim';
+    const show = allow && !this.pipDismissed;
+    if (frame) frame.style.display = show ? 'block' : 'none';
+    if (showBtn) showBtn.style.display = allow && this.pipDismissed ? 'block' : 'none';
+    if (!show || !frame) return;
+    const label = $('piplabel');
+    if (label) label.textContent = this.def.kins.map(k => k.name).join(' · ');
+    this.framePipCamera();
+    const r = this.renderer, pr = r.getPixelRatio();
+    const box = frame.getBoundingClientRect();
+    const b = 3;
+    const iw = Math.max(8, box.width - b * 2), ih = Math.max(8, box.height - b * 2);
+    const x = Math.round((box.left + b) * pr);
+    const y = Math.round((this.H - (box.top + b) - ih) * pr);
+    const w = Math.round(iw * pr), h = Math.round(ih * pr);
+    this.pipCam.aspect = iw / ih; this.pipCam.updateProjectionMatrix();
+    if (!this._clearHold) this._clearHold = new THREE.Color();
+    const prevA = r.getClearAlpha();
+    r.getClearColor(this._clearHold);
+    r.autoClear = false;
+    r.setScissorTest(true);
+    r.setViewport(x, y, w, h); r.setScissor(x, y, w, h);
+    r.setClearColor(0x102018, 1); r.clear(true, true);
+    r.setClearColor(this._clearHold, prevA);
+    r.render(this.scene, this.pipCam);
+    r.setScissorTest(false);
+    const buf = r.getDrawingBufferSize(this._buf || (this._buf = new THREE.Vector2()));
+    r.setViewport(0, 0, buf.x, buf.y);
+    r.autoClear = true;
+  }
+  framePipCamera() {
+    const cam = this.pipCam, ks = this.def.kins;
+    const mid = new THREE.Vector3();
+    for (const k of ks) mid.add(new THREE.Vector3(k.motion.cx, k.motion.cy, k.motion.cz));
+    mid.multiplyScalar(1 / ks.length);
+    const first = ks[0].motion;
+    const yaw = first.baseYaw || 0;
+    const dir = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+    const side = new THREE.Vector3(-dir.z, 0, dir.x);
+    const multi = ks.length > 1;
+    const slide = ks.every(k => k.motion.type === 'slide');
+    const spinY = ks.some(k => k.motion.axis === 'y');
+    cam.up.set(0, 1, 0);
+    if (multi) {
+      // Dogleg: sit on the second leg, just before the windmill, so its face and the gate beyond are both readable.
+      cam.position.set(first.cx - dir.x * 4.4 - dir.z * 0.2, first.cy + 1.45, first.cz - dir.z * 4.4 + dir.x * 0.2);
+      cam.lookAt(mid.x + dir.x * 1.8, 1.15, mid.z + dir.z * 1.8);
+      cam.fov = 46;
+      return;
+    }
+    const back = slide ? 4.0 : 5.6;
+    const lift = spinY ? 2.8 : 1.8;
+    cam.position.copy(mid).addScaledVector(dir, -back).addScaledVector(side, 0.45);
+    cam.position.y = mid.y + lift;
+    cam.lookAt(mid.x, mid.y + (spinY ? 0.15 : 0.35), mid.z);
+    cam.fov = spinY ? 46 : 38;
+  }
+  timingBeat() {
+    if (!this.def || !this.sim) return;
+    const t = this.sim.clock * DT;
+    let beat = false;
+    for (const k of this.def.kins) {
+      const m = k.motion;
+      let idx;
+      if (m.type === 'spin') idx = Math.floor(((m.phase || 0) + m.w * t) / (Math.PI / 2));
+      else if (m.type === 'slide') idx = Math.floor((((m.phase || 0) + (2 * Math.PI * t) / m.period) / Math.PI));
+      else continue;
+      if (k._beat == null) { k._beat = idx; continue; }
+      if (k._beat !== idx) { k._beat = idx; beat = true; }
+    }
+    if (!beat) return;
+    this.audio.tick();
+    const el = $('pipframe');
+    if (!el || el.style.display === 'none') return;
+    el.classList.remove('beat'); void el.offsetWidth; el.classList.add('beat');
+    clearTimeout(this._beatT); this._beatT = setTimeout(() => el.classList.remove('beat'), 140);
   }
 
   groundBelow(p) {

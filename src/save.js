@@ -1,7 +1,7 @@
 // localStorage persistence (progress + settings). Failure-safe (private mode etc.).
 const KEY = 'fairway.trickshot.v1';
 const N = 9;
-const defSettings = { sound: true, follow: true, ghost: true, haptics: true, intros: true, unlockAll: false };
+const defSettings = { sound: true, follow: true, ghost: true, haptics: true, intros: true, timingView: true, unlockAll: false };
 const blank = () => ({ ch: Array.from({ length: N }, () => ({ cleared: false, best: 0, stars: 0, makes: 0, near: 0, tries: 0 })), settings: { ...defSettings }, plays: 0 });
 let data = blank();
 try {
