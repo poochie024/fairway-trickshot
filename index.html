@@ -81,6 +81,15 @@ h1,h2,h3{margin:0;font-weight:900;letter-spacing:.02em}
 #windarrow{display:inline-block;margin-right:6px}
 #nodelegend{position:absolute;left:10px;bottom:calc(var(--sab) + 78px);display:none;z-index:6;font-size:11px;font-weight:800;line-height:1.45;
   background:rgba(20,12,6,.78);border:2px solid var(--gold);border-radius:12px;padding:6px 8px}
+#bagbtn{font-size:13px;width:auto;min-width:46px;padding:0 8px;border-radius:16px}
+#pickup{position:absolute;left:50%;top:28%;transform:translate(-50%,-50%);display:none;z-index:40;text-align:center;
+  background:var(--cream);color:var(--ink);border:4px solid var(--ink);border-radius:18px;padding:16px 22px;font-weight:900;
+  box-shadow:0 8px 0 rgba(0,0,0,.35);min-width:200px;font-size:18px}
+#pickup b{display:block;font-size:26px;color:#0f5a56;margin-top:4px}
+#bag,#shop,#chest{background:rgba(8,18,14,.88);z-index:32;justify-content:flex-start;overflow:auto}
+.grow{width:min(94vw,440px);display:flex;justify-content:space-between;gap:8px;padding:8px 4px;border-bottom:1px solid rgba(255,255,255,.12);font-weight:800}
+.grow small{display:block;font-weight:700;opacity:.75}
+.tag{font-size:11px;background:var(--gold);color:#4a2a00;border-radius:8px;padding:1px 6px;margin-left:6px}
 /* HUD */
 #hud{justify-content:space-between;align-items:stretch}
 #hudtop{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;width:100%}
@@ -179,7 +188,7 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
       </div>
       <button class="btn gold" id="bPlay">▶ PLAY</button>
       <button class="btn teal" id="bSelect">COURSES</button>
-      <div class="row"><button class="btn ghost" id="bResultsT">★ Results</button><button class="btn ghost" id="bSettingsT">⚙ Settings</button></div>
+      <div class="row"><button class="btn ghost" id="bResultsT">★ Results</button><button class="btn ghost" id="bBagT">Bag</button><button class="btn ghost" id="bShopT">Pete's Shop</button><button class="btn ghost" id="bSettingsT">⚙</button></div>
     </div>
   </section>
 
@@ -208,12 +217,14 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
         <button class="ibtn" id="bGear" aria-label="Settings">⚙</button>
         <button class="ibtn" id="bMenu" aria-label="Challenges">☰</button>
         <button class="ibtn" id="bRecenter" aria-label="Recenter on hole">◎</button>
+        <button class="ibtn" id="bagbtn" aria-label="Bag">Bag</button>
       </div>
     </div>
     <div id="pipframe"><button type="button" id="piphide" aria-label="Hide timing view">✕</button><div id="piplabel">Timing</div></div>
     <button type="button" id="pipshow" class="pill">Timing</button>
     <div id="gpct">0%</div>
     <div id="nodelegend"></div>
+    <div id="pickup"><span id="pickplus">+1</span><b id="pickname">Bent Grass</b></div>
     <div id="banner"></div>
     <div id="hudbot">
       <div id="hint">Drag back from the ball to aim · drag elsewhere to look around</div>
@@ -252,6 +263,33 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
       <button class="btn teal small" id="bRSel">Courses</button>
       <button class="btn gold small" id="bRAgain">Play again</button>
       <button class="btn ghost small" id="bRReset">Reset progress</button>
+    </div>
+  </section>
+
+  <section id="bag" class="screen">
+    <h2>BAG</h2>
+    <div class="sub" id="baggold"></div>
+    <div id="bagrows" style="width:min(94vw,440px)"></div>
+    <div class="row" style="margin-top:14px">
+      <button class="btn gold small" id="bBagShop">Pete's Shop</button>
+      <button class="btn ghost small" id="bBagClose">Close</button>
+    </div>
+  </section>
+
+  <section id="shop" class="screen">
+    <h2>PETE'S PRO SHOP</h2>
+    <div class="sub" id="shopgold">Commons only. Shop stock is soulbound.</div>
+    <div id="shoprows" style="width:min(94vw,440px)"></div>
+    <p class="sub" style="max-width:440px">Pete doesn't buy raw materials. Crafted buyback shows up with crafting.</p>
+    <div class="row" style="margin-top:8px"><button class="btn ghost" id="bShopClose">Close</button></div>
+  </section>
+
+  <section id="chest" class="screen">
+    <div class="panel" style="text-align:center">
+      <h2 id="chestTitle" style="text-shadow:0 3px 0 var(--red)">CHEST</h2>
+      <p id="chestLead" style="font-weight:800;margin:8px 0"></p>
+      <div id="chestrows"></div>
+      <button class="btn gold" id="bChestOk" type="button" style="margin-top:12px">TUCK IT IN THE BAG</button>
     </div>
   </section>
 

@@ -397,31 +397,81 @@ export function buildView(def, M, scene, opts = {}) {
     root.add(g);
   }
 
+  const floorAt = (x, z) => {
+    let y = -Infinity;
+    for (const p of def.pieces) {
+      if (p.role !== 'floor' || p.hidden) continue;
+      const c = Math.cos(p.rot || 0), s = Math.sin(p.rot || 0);
+      const dx = x - p.x, dz = z - p.z;
+      const lx = dx * c - dz * s, lz = dx * s + dz * c;
+      let top = null;
+      if (p.k === 'box' && Math.abs(lx) <= p.sx / 2 && Math.abs(lz) <= p.sz / 2) top = p.y + p.sy / 2;
+      else if (p.k === 'hf' && Math.abs(lx) <= p.w / 2 && Math.abs(lz) <= p.d / 2) top = p.y + bowlHeight(p.bowls, lx, lz, p.tilt);
+      else if (p.k === 'ramp') {
+        const len = p.prof[p.prof.length - 1][0];
+        if (Math.abs(lx) <= p.w / 2 && lz <= 0.15 && lz >= -len - 0.15) {
+          let h = p.prof[0][1];
+          for (let i = 1; i < p.prof.length; i++) { if (-lz >= p.prof[i - 1][0]) h = p.prof[i][1]; }
+          top = p.y + h;
+        }
+      }
+      if (top != null && top > y) y = top;
+    }
+    return Number.isFinite(y) ? y : (def.tee ? def.tee.y : 0);
+  };
+  const gatherRoot = new THREE.Group(); root.add(gatherRoot);
+  const propMat = (color, glow = 0.35) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: glow, roughness: 0.45 });
+  function gatherProp(material) {
+    const g = new THREE.Group();
+    const add = (mesh) => { g.add(mesh); return mesh; };
+    if (material === 'silica_sand') {
+      add(new THREE.Mesh(track(new THREE.SphereGeometry(0.28, 12, 8)), propMat(0xe2c15a, 0.2))).scale.set(1, 0.45, 1);
+    } else if (material === 'iron') {
+      add(new THREE.Mesh(track(new THREE.DodecahedronGeometry(0.22, 0)), propMat(0x8d939c, 0.25)));
+    } else if (material === 'quartz' || material === 'rare_crystal') {
+      const c = material === 'rare_crystal' ? 0xd56bff : 0xd7f4ff;
+      const crystal = add(new THREE.Mesh(track(new THREE.OctahedronGeometry(0.22, 0)), propMat(c, 0.7)));
+      crystal.position.y = 0.2;
+    } else if (material === 'water_moss') {
+      add(new THREE.Mesh(track(new THREE.SphereGeometry(0.26, 10, 8)), propMat(0x2f9d78, 0.3))).scale.set(1.2, 0.4, 1);
+    } else if (material === 'rubber_composite') {
+      add(new THREE.Mesh(track(new THREE.CylinderGeometry(0.16, 0.18, 0.22, 12)), propMat(0xe24b3a, 0.25))).position.y = 0.11;
+    } else if (material === 'heritage_herb') {
+      add(new THREE.Mesh(track(new THREE.ConeGeometry(0.08, 0.28, 6)), propMat(0x3d8f45, 0.3))).position.y = 0.14;
+      add(new THREE.Mesh(track(new THREE.SphereGeometry(0.1, 8, 8)), propMat(0xc45ad4, 0.55))).position.y = 0.32;
+    } else if (material === 'course_clover') {
+      for (const a of [0, 2.1, 4.2]) {
+        const leaf = add(new THREE.Mesh(track(new THREE.SphereGeometry(0.1, 8, 6)), propMat(0x49b85a, 0.35)));
+        leaf.position.set(Math.cos(a) * 0.1, 0.08, Math.sin(a) * 0.1); leaf.scale.set(1, 0.45, 1);
+      }
+    } else {
+      for (const dx of [-0.08, 0.02, 0.1]) {
+        const blade = add(new THREE.Mesh(track(new THREE.ConeGeometry(0.045, 0.32, 5)), propMat(0x67c44a, 0.3)));
+        blade.position.set(dx, 0.16, dx * 0.3); blade.rotation.z = dx * 1.2;
+      }
+    }
+    const ring = add(new THREE.Mesh(track(new THREE.RingGeometry(0.26, 0.36, 18)), new THREE.MeshBasicMaterial({ color: 0xffe38a, transparent: true, opacity: 0.85, side: THREE.DoubleSide })));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03;
+    return g;
+  }
+  const livePins = [];
+  function setGather(nodes) {
+    while (gatherRoot.children.length) gatherRoot.remove(gatherRoot.children[0]);
+    livePins.length = 0;
+    for (const n of nodes || []) {
+      if (n.got) continue;
+      const y = floorAt(n.x, n.z);
+      const prop = gatherProp(n.material);
+      prop.position.set(n.x, y, n.z);
+      gatherRoot.add(prop);
+      livePins.push(prop);
+    }
+  }
+  upd.push((t) => { for (const p of livePins) p.rotation.y = t * 0.6; });
+
   if (def.showNodes && def.nodes && def.nodes.length) {
     const zoneColor = { rough: 0x7dce4a, bunker: 0xe2c15a, water_edge: 0x3ec6e0, rock: 0xd07a45, fringe: 0xf4efe2 };
     const pins = [];
-    const floorAt = (x, z) => {
-      let y = -Infinity;
-      for (const p of def.pieces) {
-        if (p.role !== 'floor' || p.hidden) continue;
-        const c = Math.cos(p.rot || 0), s = Math.sin(p.rot || 0);
-        const dx = x - p.x, dz = z - p.z;
-        const lx = dx * c - dz * s, lz = dx * s + dz * c;
-        let top = null;
-        if (p.k === 'box' && Math.abs(lx) <= p.sx / 2 && Math.abs(lz) <= p.sz / 2) top = p.y + p.sy / 2;
-        else if (p.k === 'hf' && Math.abs(lx) <= p.w / 2 && Math.abs(lz) <= p.d / 2) top = p.y + bowlHeight(p.bowls, lx, lz, p.tilt);
-        else if (p.k === 'ramp') {
-          const len = p.prof[p.prof.length - 1][0];
-          if (Math.abs(lx) <= p.w / 2 && lz <= 0.15 && lz >= -len - 0.15) {
-            let h = p.prof[0][1];
-            for (let i = 1; i < p.prof.length; i++) { if (-lz >= p.prof[i - 1][0]) h = p.prof[i][1]; }
-            top = p.y + h;
-          }
-        }
-        if (top != null && top > y) y = top;
-      }
-      return Number.isFinite(y) ? y : (def.tee.y || 0);
-    };
     for (const n of def.nodes) {
       const y = floorAt(n.x, n.z);
       const col = zoneColor[n.zone] || 0xffffff;
@@ -447,7 +497,7 @@ export function buildView(def, M, scene, opts = {}) {
   });
 
   return {
-    root, cup, kinMeshes, terrainH, groundY,
+    root, cup, kinMeshes, terrainH, groundY, setGather,
     update(t, dt, sim) {
       for (const f of upd) f(t, dt);
       if (sim) for (let i = 0; i < kinMeshes.length; i++) { const k = sim.kin[i]; if (!k || !k.pose) continue; const p = k.pose; kinMeshes[i].position.set(p.pos.x, p.pos.y, p.pos.z); kinMeshes[i].quaternion.set(p.quat.x, p.quat.y, p.quat.z, p.quat.w); }

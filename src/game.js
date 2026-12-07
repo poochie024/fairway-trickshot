@@ -11,6 +11,8 @@ import { CamRig, angDiff } from './camrig.js';
 import { Audio } from './audio.js';
 import { Save, starsFor } from './save.js';
 import { modeById, STROKE_CAP, PAR, scoreName } from './modes.js';
+import { MATERIALS, GATHER } from './gather.js';
+import { GatherSave } from './gatherSave.js';
 import { SOL } from './solutions.js';
 import { headingDir } from './geom.js';
 
@@ -42,7 +44,8 @@ export class Game {
     this.fpsAvg = 60; this.frames = 0; this.pendingShot = null; this.shotWaiters = [];
     this.menuReturn = 'title'; this.introT = 0; this.titleOrbit = 0; this.missTimer = 0; this.makeT = 0;
     this.mode = modeById(Save.settings.mode); this.rulesKind = this.mode.kind; this.run = { active: false, shots: 0 };
-    this.courseId = Save.courseId || 'training'; this.strokes = 0; this.lie = null; this.showNodes = false; this.selectView = 'courses'; this.penaltyT = 0;
+    this.courseId = Save.courseId || 'training'; this.strokes = 0; this.lie = null; this.showNodes = false; this.gatherDebug = false; this.selectView = 'courses'; this.penaltyT = 0;
+    this.activeNodes = [];
     this.ballPrev = new THREE.Vector3(); this.ballCur = new THREE.Vector3(); this.ballVel = { x: 0, y: 0, z: 0 };
     this.timeouts = [];
   }
@@ -144,6 +147,7 @@ export class Game {
     this.def = buildCourseHole(this.courseId, n); this.def.id = n; this.hole = n;
     this.def.showNodes = !!this.showNodes;
     this.view = buildView(this.def, this.M, this.scene);
+    this.refreshNodes();
     this.pipDismissed = false;
     const th = this.def.theme || {};
     this.scene.fog.color.set(th.fog ?? 0xc4dcf0);
@@ -197,10 +201,10 @@ export class Game {
   }
 
   isRun() { return this.rulesKind === 'run'; }
-  setMode(id) { this.mode = modeById(id); Save.set('mode', this.mode.id); this.paintModes(); }
+  setMode(id) { this.mode = modeById(id); this.rulesKind = this.mode.kind; Save.set('mode', this.mode.id); this.paintModes(); }
   paintModes() {
     const id = this.mode && this.mode.id;
-    document.querySelectorAll('#modepick .mode').forEach(btn => btn.classList.toggle('on', btn.dataset.mode === id));
+    document.querySelectorAll('.mode').forEach(btn => btn.classList.toggle('on', btn.dataset.mode === id));
   }
   async startHole(n, { intro = true, kind = null } = {}) {
     if (kind) this.rulesKind = kind;
@@ -313,6 +317,7 @@ export class Game {
           if ((sim.shotTicks % 4) === 0) this.curPath.push([p.x, p.y, p.z]);
           for (let i = nb0; i < sim.bounces.length; i++) { const b = sim.bounces[i]; this.audio.bounce(b.power); if (sim.lastHit && b.power > 3) this.audio.bonk(); }
           if (sim.surf && sim.surf.surf === 'sand' && sim.grounded && (sim.shotTicks % 5) === 0 && Math.hypot(v.x, v.z) > 1) this.fx.dust(p.x, p.y - 0.05, p.z, [0.9, 0.78, 0.5], 2, 0.8);
+          this.checkGather(p.x, p.z);
         }
       }
       if (sim.state === 'done' && this.state === 'rolling') this.resolve();
@@ -338,8 +343,10 @@ export class Game {
     const def = this.def, c = def.cup;
     const run = this.isRun();
     const stroke = this.isStroke();
+    const wasCleared = Save.ch(this.hole).cleared;
     const stars = (run || stroke) ? 0 : Save.recordMake(this.hole, this.attempts);
-    if (stroke) Save.recordNormal(this.hole, this.strokes);
+    if (!run && !stroke && !wasCleared && Save.all().every((c) => c.cleared)) this.offerChest('hard');
+    if (stroke) { const card = Save.recordNormal(this.hole, this.strokes); if (card.justFinished) this.offerChest('normal'); }
     if (run) { Save.hardcoreClear(this.hole); Save.markCleared(this.hole); }
     this.lastStars = stars; this.sunk = true;
     this.ballCur.set(c.x, c.y + BALL_R, c.z);
@@ -347,7 +354,7 @@ export class Game {
     this.view.cup.celebrate(); this.fx.confetti(c.x, c.y + 0.6, c.z, 190); this.fx.sparkle(c.x, c.y + 0.3, c.z, 50);
     this.audio.clunk(); this.audio.jingle(); if (Save.settings.haptics && navigator.vibrate) navigator.vibrate([20, 40, 30, 40, 60]);
     this.rig.mode = 'celebrate'; { const cp = this.curPath, q = cp[Math.max(0, cp.length - 8)] || [c.x, 0, c.z + 1]; let dx = q[0] - c.x, dz = q[2] - c.z; if (Math.hypot(dx, dz) < 0.3) { dx = 0; dz = 1; } this.rig.orbitBase = Math.atan2(dx, dz); this.rig.look.set(c.x, c.y + 0.6, c.z); } this.rig.orbitA = 0; this.rig.cut = true;
-    if (run && this.hole >= HOLE_COUNT) { this.showRunMakeBanner(); this.later(1200, () => { if (this.state === 'make') this.showRunEnd(true); }); }
+    if (run && this.hole >= HOLE_COUNT) { this.showRunMakeBanner(); this.offerChest('hardcore'); this.later(1200, () => { if (this.state === 'make') this.showRunEnd(true); }); }
     else if (run) this.showRunMakeBanner();
     else if (stroke) this.showStrokeBanner(false);
     else this.showMakeBanner(stars);
@@ -425,7 +432,8 @@ export class Game {
     this.updateHud();
   }
   onPickup() {
-    Save.recordNormal(this.hole, STROKE_CAP);
+    const card = Save.recordNormal(this.hole, STROKE_CAP);
+    if (card.justFinished) this.offerChest('normal');
     this.strokes = STROKE_CAP;
     this.setState('make');
     this.makeT = 0;
@@ -542,6 +550,7 @@ export class Game {
   updateHud() {
     if (!this.def) return;
     this.paintNodeLegend();
+    this.updateBagButton();
     if (this.isRun()) {
       const h = Save.hardcore();
       $('hName').textContent = `Hole ${this.hole}/${HOLE_COUNT} · ${this.def.title}`;
@@ -571,6 +580,124 @@ export class Game {
     el.innerHTML = `<div style="margin-bottom:2px">Gather spots (preview)</div>`
       + `${swatch('#7dce4a')}Rough<br>${swatch('#e2c15a')}Bunker<br>${swatch('#3ec6e0')}Water edge<br>${swatch('#d07a45')}Rock<br>${swatch('#f4efe2')}Fringe`;
     el.dataset.ready = '1';
+  }
+  refreshNodes() {
+    if (!this.def || !this.view || !this.view.setGather) { this.activeNodes = []; return; }
+    const gather = this.isStroke() || this.gatherDebug;
+    this.activeNodes = gather ? GatherSave.nodesFor(this.courseId, this.hole, this.def.nodes || [], !!this.gatherDebug) : [];
+    this.view.setGather(this.activeNodes.filter((n) => !n.got));
+    this.updateBagButton();
+  }
+  enableGatherDebug() {
+    this.gatherDebug = true;
+    GatherSave.debugFill();
+    if (this.def) this.refreshNodes();
+    this.updateBagButton();
+  }
+  rerollGather() {
+    const spots = [];
+    for (let n = 1; n <= HOLE_COUNT; n++) spots.push(buildCourseHole(this.courseId, n).nodes || []);
+    GatherSave.beginRound(this.courseId, spots, !!this.gatherDebug);
+    if (this.def) this.refreshNodes();
+  }
+  checkGather(x, z) {
+    if (!this.isStroke() || !this.activeNodes) return;
+    for (const node of this.activeNodes) {
+      if (node.got) continue;
+      const d = Math.hypot(x - node.x, z - node.z);
+      const hit = d < (node.radius || GATHER.nodeRadius) + BALL_R;
+      if (!hit) { node._told = false; continue; }
+      this.tryCollect(node);
+    }
+  }
+  tryCollect(node) {
+    const res = GatherSave.collect(this.courseId, this.hole, node.index);
+    if (res.ok) {
+      node.got = true;
+      if (this.view && this.view.setGather) this.view.setGather(this.activeNodes.filter((n) => !n.got));
+      this.showPickup(res.material);
+      this.updateBagButton();
+      return;
+    }
+    if (node._told) return;
+    node._told = true;
+    if (res.reason === 'full') this.toast('Bag is full. The node stays put.');
+    else if (res.reason === 'cap') this.toast(`Daily gather cap (${GATHER.dailyNodeCap}). The node stays put.`);
+  }
+  showPickup(id) {
+    const mat = MATERIALS[id];
+    const el = $('pickup');
+    if (!el) { this.toast(`+1 ${mat ? mat.name : id}`); return; }
+    $('pickplus').textContent = `+${GATHER.unitsPerNode}`;
+    $('pickname').textContent = mat ? mat.name : id;
+    el.style.display = 'block';
+    clearTimeout(this._pickT);
+    this._pickT = setTimeout(() => { el.style.display = 'none'; }, 1600);
+  }
+  updateBagButton() {
+    const b = $('bagbtn');
+    if (!b) return;
+    b.textContent = `${GatherSave.used()}/${GatherSave.capacity()}`;
+  }
+  openBag() {
+    const rows = $('bagrows'); if (!rows) return;
+    rows.innerHTML = '';
+    $('baggold').textContent = `${GatherSave.gold()} play gold · ${GatherSave.used()}/${GatherSave.capacity()} · gathered today ${GatherSave.nodesToday()}/${GATHER.dailyNodeCap}`;
+    for (const id of Object.keys(MATERIALS)) {
+      const mat = MATERIALS[id];
+      const n = GatherSave.bag()[id] || 0;
+      const s = GatherSave.soul()[id] || 0;
+      if (!n && !s) continue;
+      const row = document.createElement('div');
+      row.className = 'grow';
+      row.innerHTML = `<div>${mat.name}<small>${mat.tier}</small></div><div>${n ? n : ''}${s ? `<span class="tag">Soulbound ${s}</span>` : ''}</div>`;
+      rows.appendChild(row);
+    }
+    if (!rows.children.length) rows.innerHTML = '<div class="sub">Empty. Hit a node in Normal, or finish a course.</div>';
+    $('bag').classList.add('on');
+  }
+  openShop() {
+    const rows = $('shoprows'); if (!rows) return;
+    rows.innerHTML = '';
+    $('shopgold').textContent = `${GatherSave.gold()} play gold. Commons only. What Pete sells is soulbound.`;
+    for (const id of Object.keys(MATERIALS)) {
+      const mat = MATERIALS[id];
+      if (!mat.shop) continue;
+      const left = GATHER.shopAllowance - GatherSave.shopBought(id);
+      const row = document.createElement('div');
+      row.className = 'grow';
+      row.innerHTML = `<div>${mat.name}<small>${GATHER.prices[id]} gold · ${Math.max(0, left)} of ${GATHER.shopAllowance} left</small></div>`;
+      const btn = document.createElement('button');
+      btn.className = 'btn small gold';
+      btn.textContent = 'Buy';
+      btn.disabled = left <= 0;
+      btn.addEventListener('click', () => {
+        const res = GatherSave.buy(id);
+        if (!res.ok) {
+          const msg = res.reason === 'gold' ? 'Not enough gold.' : res.reason === 'full' ? 'Bag is full.' : res.reason === 'allowance' ? 'Daily allowance used up.' : 'Not for sale.';
+          this.toast(msg);
+        } else this.toast(`${mat.name} · soulbound`);
+        this.openShop();
+        this.updateBagButton();
+      });
+      row.appendChild(btn);
+      rows.appendChild(row);
+    }
+    $('shop').classList.add('on');
+  }
+  offerChest(mode) {
+    const drop = GatherSave.awardChest(mode);
+    if (!drop.ok) { this.toast(`No ${mode} chest — daily limit is ${GATHER.chestDailyLimit}.`); return; }
+    const title = { normal: 'NORMAL CHEST', hard: 'HARD CHEST', hardcore: 'HARDCORE CHEST' }[mode] || 'CHEST';
+    $('chestTitle').textContent = title;
+    const counts = {};
+    for (const id of drop.kept) counts[id] = (counts[id] || 0) + 1;
+    const lines = Object.entries(counts).map(([id, n]) => `<p style="font-weight:900;margin:8px 0;font-size:18px">+${n} ${MATERIALS[id].name}</p>`).join('');
+    const missed = drop.left.length ? `<p>Bag was full. Left behind: ${drop.left.map((id) => MATERIALS[id].name).join(', ')}.</p>` : '';
+    $('chestLead').textContent = drop.gold ? `+${drop.gold} play gold` : 'No gold in this one.';
+    $('chestrows').innerHTML = lines + missed;
+    $('chest').classList.add('on');
+    this.updateBagButton();
   }
   showRunMakeBanner() {
     const b = $('banner'); b.style.display = 'block';
@@ -717,7 +844,7 @@ export class Game {
       if (this.mode.kind === 'run') { this.run = { active: true, shots: 0 }; Save.hardcoreBumpRun(); this.startHole(1, { kind: 'run' }); return; }
       if (this.mode.kind === 'stroke') {
         const card = Save.normal().card;
-        if (card.every((s) => s != null)) Save.newRound();
+        if (card.every((s) => s != null)) { Save.newRound(); this.rerollGather(); }
         let n = 1;
         const fresh = Save.normal().card;
         for (let i = 1; i <= HOLE_COUNT; i++) if (fresh[i - 1] == null) { n = i; break; }
@@ -728,7 +855,12 @@ export class Game {
       this.startHole(n, { kind: 'challenge' });
     });
     tap('bSelect', () => this.openSelect());
-    tap('bResultsT', () => this.openResults()); tap('bSettingsT', () => this.openSettings());
+    tap('bResultsT', () => this.openResults()); tap('bBagT', () => this.openBag()); tap('bShopT', () => this.openShop()); tap('bSettingsT', () => this.openSettings());
+    tap('bagbtn', () => this.openBag());
+    tap('bBagClose', () => $('bag').classList.remove('on'));
+    tap('bBagShop', () => { $('bag').classList.remove('on'); this.openShop(); });
+    tap('bShopClose', () => $('shop').classList.remove('on'));
+    tap('bChestOk', () => $('chest').classList.remove('on'));
     tap('bSelBack', () => { if (this.selectView === 'holes') { this.selectView = 'courses'; this.buildSelect(); } else this.openTitle(); });
     tap('bSelRes', () => this.openResults()); tap('bSelSet', () => this.openSettings());
     tap('bGear', () => this.openSettings()); tap('bMenu', () => { if (this.isRun()) this.openTitle(); else this.openSelect(); });
@@ -754,7 +886,7 @@ export class Game {
     tap('bRunTitle', () => this.openTitle());
     tap('bRSel', () => this.openSelect());
     tap('bRAgain', () => {
-      if (this.mode.kind === 'stroke') { Save.newRound(); this.startHole(1, { kind: 'stroke' }); }
+      if (this.mode.kind === 'stroke') { Save.newRound(); this.rerollGather(); this.startHole(1, { kind: 'stroke' }); }
       else this.startHole(1, { kind: this.mode.kind === 'run' ? 'run' : 'challenge' });
     });
     let armed = false; const rr = (id) => { const el = $(id); el.addEventListener('click', () => { if (!armed) { armed = true; el.textContent = 'Tap again to confirm'; setTimeout(() => { armed = false; el.textContent = 'Reset progress'; }, 2500); return; } armed = false; el.textContent = 'Reset progress'; Save.resetProgress(); this.toast('Progress reset'); this.syncSettings(); if (this.screen === 'results') this.openResults(); if (this.screen === 'select') this.buildSelect(); if (this.screen === 'hud') this.openSelect(); }); };

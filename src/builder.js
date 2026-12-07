@@ -156,7 +156,7 @@ export class Builder {
     if (!this.def.nodes) this.def.nodes = [];
     for (const s of list) {
       const [x, z] = this.pt(s.x, s.z);
-      this.def.nodes.push({ x: +x.toFixed(3), z: +z.toFixed(3), zone: s.zone });
+      this.def.nodes.push({ x: +x.toFixed(3), z: +z.toFixed(3), zone: s.zone, radius: s.radius ?? 0.6 });
     }
     return this;
   }

@@ -126,9 +126,12 @@ export const Save = {
   normal: () => course().normal,
   recordNormal(n, strokes) {
     const c = course();
+    const wasFull = c.normal.card.every((s) => s != null);
     c.normal.card[n - 1] = strokes;
     c.ch[n - 1].cleared = true;
-    if (c.normal.card.every((s) => s != null)) {
+    const nowFull = c.normal.card.every((s) => s != null);
+    const justFinished = nowFull && !wasFull;
+    if (justFinished) {
       const total = c.normal.card.reduce((a, b) => a + b, 0);
       c.normal.rounds = (c.normal.rounds || 0) + 1;
       if (c.normal.best == null || total < c.normal.best) {
@@ -137,7 +140,7 @@ export const Save = {
       }
     }
     persist();
-    return c.normal;
+    return { ...c.normal, justFinished };
   },
   newRound() {
     course().normal.card = Array(N).fill(null);
