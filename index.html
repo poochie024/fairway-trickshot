@@ -69,6 +69,18 @@ h1,h2,h3{margin:0;font-weight:900;letter-spacing:.02em}
 .card .bt{font-size:10.5px;opacity:.75;min-height:12px}
 .card.locked{filter:grayscale(.85) brightness(.7);cursor:default}
 .card.locked .lock{position:absolute;right:8px;top:8px;font-size:22px}
+.courselist{display:none;flex-direction:column;gap:12px;width:min(94vw,520px)}
+.ccard{text-align:left;border:3px solid var(--gold);border-radius:18px;padding:14px 16px;background:linear-gradient(160deg,#fff3d0,#ecd9a2);color:var(--ink);
+  box-shadow:0 5px 0 #8a6a1a;cursor:pointer;touch-action:manipulation}
+.ccard:active{transform:translateY(2px)}
+.ccard b{display:block;font-size:22px}
+.ccard .bl{font-size:14px;font-weight:700;margin-top:2px}
+.ccard .pr{margin-top:6px;font-size:13px;font-weight:800;color:#8a3b12}
+.ccard.locked{filter:grayscale(.8) brightness(.75);cursor:default}
+#windpill{position:absolute;left:50%;top:calc(var(--sat) + 78px);transform:translateX(-50%);display:none;z-index:6;font-weight:900;letter-spacing:.08em}
+#windarrow{display:inline-block;margin-right:6px}
+#nodelegend{position:absolute;left:10px;bottom:calc(var(--sab) + 78px);display:none;z-index:6;font-size:11px;font-weight:800;line-height:1.45;
+  background:rgba(20,12,6,.78);border:2px solid var(--gold);border-radius:12px;padding:6px 8px}
 /* HUD */
 #hud{justify-content:space-between;align-items:stretch}
 #hudtop{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;width:100%}
@@ -158,22 +170,28 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
   </section>
 
   <section id="title" class="screen">
-    <div class="logo"><small>EXIT 42 · SINCE 1987</small>PETE'S<br>PUTT-PUTT<em>ONE-SHOT TRICK SHOTS</em></div>
+    <div class="logo"><small>EXIT 42 · SINCE 1987</small>PETE'S<br>PUTT-PUTT<em>TRAINING &amp; COURSE 2</em></div>
     <div class="stack">
       <div id="modepick" class="modes">
+        <button type="button" class="mode" data-mode="normal">NORMAL<small>Par 3. Up to 6 strokes.</small></button>
         <button type="button" class="mode" data-mode="hard">HARD<small>One shot. Retry the hole.</small></button>
         <button type="button" class="mode" data-mode="hardcore">HARDCORE<small>One shot. Miss ends the run.</small></button>
-        <button type="button" class="mode soon" data-mode="normal" disabled>NORMAL<small>Coming soon</small></button>
       </div>
       <button class="btn gold" id="bPlay">▶ PLAY</button>
-      <button class="btn teal" id="bSelect">CHALLENGES</button>
+      <button class="btn teal" id="bSelect">COURSES</button>
       <div class="row"><button class="btn ghost" id="bResultsT">★ Results</button><button class="btn ghost" id="bSettingsT">⚙ Settings</button></div>
     </div>
   </section>
 
   <section id="select" class="screen">
-    <h2>PICK A CHALLENGE</h2>
-    <div class="sub" id="selsub">Training course. One shot. Miss? Go again. Clear one to unlock the next.</div>
+    <h2 id="selTitle">PICK A COURSE</h2>
+    <div class="sub" id="selsub">Clear the Training Course, in any mode, to open Course 2.</div>
+    <div id="selmodes" class="modes">
+      <button type="button" class="mode" data-mode="normal">NORMAL<small>Par 3. Up to 6 strokes.</small></button>
+      <button type="button" class="mode" data-mode="hard">HARD<small>One shot. Retry the hole.</small></button>
+      <button type="button" class="mode" data-mode="hardcore">HARDCORE<small>One shot. Miss ends the run.</small></button>
+    </div>
+    <div id="courselist" class="courselist"></div>
     <div id="grid"></div>
     <div class="row" style="margin-top:16px">
       <button class="btn ghost" id="bSelBack">◀ Title</button>
@@ -185,6 +203,7 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
   <section id="hud" class="screen pass">
     <div id="hudtop">
       <div id="hudinfo" class="pill"><b id="hName">–</b><div class="l2"><span id="hAtt">Attempts: 0</span><span id="hStar">★ –</span></div></div>
+      <div id="windpill" class="pill"><span id="windarrow">→</span>WIND</div>
       <div id="hudbtns">
         <button class="ibtn" id="bGear" aria-label="Settings">⚙</button>
         <button class="ibtn" id="bMenu" aria-label="Challenges">☰</button>
@@ -194,6 +213,7 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
     <div id="pipframe"><button type="button" id="piphide" aria-label="Hide timing view">✕</button><div id="piplabel">Timing</div></div>
     <button type="button" id="pipshow" class="pill">Timing</button>
     <div id="gpct">0%</div>
+    <div id="nodelegend"></div>
     <div id="banner"></div>
     <div id="hudbot">
       <div id="hint">Drag back from the ball to aim · drag elsewhere to look around</div>
@@ -229,7 +249,7 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
     <div class="tot" id="rtot"></div>
     <table class="rt"><thead><tr><th>#</th><th>Challenge</th><th>Tries</th><th>Stars</th></tr></thead><tbody id="rbody"></tbody></table>
     <div class="row" style="margin:14px 0 8px">
-      <button class="btn teal small" id="bRSel">Challenges</button>
+      <button class="btn teal small" id="bRSel">Courses</button>
       <button class="btn gold small" id="bRAgain">Play again</button>
       <button class="btn ghost small" id="bRReset">Reset progress</button>
     </div>

@@ -1,5 +1,4 @@
-// Play modes for the training course. Stroke play is described so it can be added
-// later; only challenge (Hard) and run (Hardcore) are playable now.
+// Play modes. They apply to every course.
 export const MODES = {
   hard: {
     id: 'hard',
@@ -18,9 +17,9 @@ export const MODES = {
   normal: {
     id: 'normal',
     name: 'Normal',
-    blurb: 'Coming soon',
+    blurb: 'Par 3. Up to 6 strokes.',
     kind: 'stroke',
-    available: false,
+    available: true,
     par: 3,
     strokeCap: 6,
   },
@@ -29,4 +28,11 @@ export const MODES = {
 export function modeById(id) {
   const m = MODES[id];
   return m && m.available ? m : MODES.hard;
+}
+
+export const STROKE_CAP = 6;
+export const PAR = 3;
+
+export function scoreName(strokes) {
+  return ['', 'Ace', 'Birdie', 'Par', 'Bogey', 'Double bogey', 'Triple bogey'][strokes] || `${strokes}`;
 }

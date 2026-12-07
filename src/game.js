@@ -2,14 +2,15 @@ import * as THREE from 'three';
 import RAPIER from 'rapier';
 import { DT, BALL_R, VMAX, CUP_CAPTURE_R } from './consts.js';
 import { Sim } from './sim.js';
-import { buildHole, HOLE_COUNT } from './course.js';
+import { buildHole } from './course.js';
+import { COURSES, HOLE_COUNT, courseById, buildCourseHole } from './courses.js';
 import { loadMaterials } from './materials.js';
 import { buildView, makeLights, followSun, makeBall } from './view.js';
 import { Particles } from './fx.js';
 import { CamRig, angDiff } from './camrig.js';
 import { Audio } from './audio.js';
 import { Save, starsFor } from './save.js';
-import { modeById } from './modes.js';
+import { modeById, STROKE_CAP, PAR, scoreName } from './modes.js';
 import { SOL } from './solutions.js';
 import { headingDir } from './geom.js';
 
@@ -23,7 +24,11 @@ function powerColor(t) {
   const k = (u - a) / ((b - a) || 1);
   return `rgb(${ca.map((v, j) => Math.round(v + (cb[j] - v) * k)).join(',')})`;
 }
-const EMOJI = ['⛳', '↪️', '🌀', '🚀', '🏜️', '🔴', '🧊', '🕳️', '🎪'];
+const EMOJI = {
+  training: ['⛳', '↪️', '🌀', '🚀', '🏜️', '🔴', '🧊', '🕳️', '🎪'],
+  course2: ['↘️', '🌬️', '🛝', '➡️', '⛴️', '🥣', '🌀', '🚪', '🎪'],
+};
+const ZONE_LABEL = { rough: 'Rough', bunker: 'Bunker', water_edge: 'Water edge', rock: 'Rock', fringe: 'Fringe' };
 const MAKE_QUIPS = ["Now THAT'S roadside engineering!", "Pete would've framed that one.", "Smooth as a fresh-poured parking lot.", "Hot dog! Right in the cup!", "Don't tell the other kids I said 'nice'."];
 const MISS_QUIPS = ['Shake it off, kid.', "Pete's seen worse. Not much worse.", 'The cup moved. I swear.', 'Go again. Pete believes.'];
 
@@ -36,7 +41,8 @@ export class Game {
     this.aim = { active: false, yaw: 0, power: 0 };
     this.fpsAvg = 60; this.frames = 0; this.pendingShot = null; this.shotWaiters = [];
     this.menuReturn = 'title'; this.introT = 0; this.titleOrbit = 0; this.missTimer = 0; this.makeT = 0;
-    this.mode = modeById(Save.settings.mode); this.rulesKind = 'challenge'; this.run = { active: false, shots: 0 };
+    this.mode = modeById(Save.settings.mode); this.rulesKind = this.mode.kind; this.run = { active: false, shots: 0 };
+    this.courseId = Save.courseId || 'training'; this.strokes = 0; this.lie = null; this.showNodes = false; this.selectView = 'courses'; this.penaltyT = 0;
     this.ballPrev = new THREE.Vector3(); this.ballCur = new THREE.Vector3(); this.ballVel = { x: 0, y: 0, z: 0 };
     this.timeouts = [];
   }
@@ -135,7 +141,8 @@ export class Game {
   // ---------------------------------------------------------------- view / hole management
   loadView(n, background = false) {
     if (this.view) { this.view.dispose(); this.view = null; }
-    this.def = buildHole(n); this.def.id = n; this.hole = n;
+    this.def = buildCourseHole(this.courseId, n); this.def.id = n; this.hole = n;
+    this.def.showNodes = !!this.showNodes;
     this.view = buildView(this.def, this.M, this.scene);
     this.pipDismissed = false;
     const th = this.def.theme || {};
@@ -148,8 +155,33 @@ export class Game {
     this.clearTrail();
   }
 
+  shotOrigin() {
+    if (this.sim && this.sim.stick && this.sim.finalPos) {
+      const p = this.sim.finalPos;
+      return { x: p.x, y: p.y - BALL_R, z: p.z };
+    }
+    return this.lie || (this.def && this.def.tee) || { x: 0, y: 0, z: 0 };
+  }
+  isStroke() { return this.rulesKind === 'stroke'; }
+  setCourse(id) {
+    const cid = courseById(id).id;
+    if (!Save.isCourseUnlocked(cid)) return false;
+    this.courseId = cid;
+    Save.use(cid);
+    Save.set('course', cid);
+    return true;
+  }
+  frameAtLie() {
+    const o = this.shotOrigin();
+    const c = this.def.cup;
+    const yaw = Math.atan2(c.x - o.x, -(c.z - o.z));
+    this.rig.yawT = yaw;
+    this.rig.snapTo(new THREE.Vector3(o.x, o.y + BALL_R, o.z), yaw);
+    this.rig.pitchT = 0.42; this.rig.distT = 4.6;
+  }
+
   resetBall() {
-    const t = this.def.tee; this.sim.build(this.def);
+    const t = this.def.tee; this.lie = { x: t.x, y: t.y, z: t.z }; this.sim.build(this.def);
     this.ballCur.set(t.x, t.y + BALL_R, t.z); this.ballPrev.copy(this.ballCur); this.ballVel = { x: 0, y: 0, z: 0 };
     this.ball.group.visible = true; this.ball.group.position.copy(this.ballCur); this.ball.group.scale.setScalar(1);
     this.ball.blob.visible = true; this.marker.visible = false;
@@ -172,9 +204,10 @@ export class Game {
   }
   async startHole(n, { intro = true, kind = null } = {}) {
     if (kind) this.rulesKind = kind;
+    Save.use(this.courseId);
     if (this.isRun()) Save.hardcoreReach(n);
     this.audio.init();
-    this.hole = n; this.attempts = 0;
+    this.hole = n; this.attempts = 0; this.strokes = 0; this.lie = null;
     this.loadView(n);
     this.showScreen('hud'); this.updateHud();
     this.hideBanner(); $('makepanel').classList.remove('on'); $('retrybtn').style.display = 'none';
@@ -253,12 +286,14 @@ export class Game {
     this.audio.init();
     if (opts.t !== undefined) this.sim.setClock(opts.t);
     this.attempts++;
+    if (this.isStroke()) this.strokes++;
     if (this.isRun()) this.run.shots++;
     this.lastShot = { yaw, power }; this.curPath = [];
-    this.sim.shoot(yaw, power);
+    const o = this.shotOrigin();
+    this.sim.shoot(yaw, power, o);
     this.setState('rolling');
     this.aim.active = false; this.aimDots.count = 0; this.arrow.visible = false;
-    this.setGauge(false); $('retrybtn').style.display = 'inline-block';
+    this.setGauge(false); $('retrybtn').style.display = this.isStroke() ? 'none' : 'inline-block';
     this.rig.mode = 'follow'; this.rig.snap = false;
     this.audio.hit(power); if (Save.settings.haptics && navigator.vibrate) navigator.vibrate(12);
     this.updateHud(); this.trail.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
@@ -288,8 +323,13 @@ export class Game {
     const sim = this.sim; const outcome = sim.outcome;
     this.curPath.push([this.ballCur.x, this.ballCur.y, this.ballCur.z]);
     this.lastPath = this.curPath.slice();
-    $('retrybtn').style.display = outcome === 'make' || this.isRun() ? 'none' : 'inline-block';
-    if (outcome === 'make') this.onMake(); else this.onMiss();
+    $('retrybtn').style.display = outcome === 'make' || this.isRun() || this.isStroke() ? 'none' : 'inline-block';
+    if (this.isStroke()) {
+      if (outcome === 'make') this.onMake();
+      else if (outcome === 'miss-oob') this.onPenalty();
+      else this.onLie();
+    } else if (outcome === 'make') this.onMake();
+    else this.onMiss();
     const w = this.shotWaiters; this.shotWaiters = []; w.forEach(f => f(outcome));
   }
 
@@ -297,8 +337,10 @@ export class Game {
     this.setState('make'); this.makeT = 0;
     const def = this.def, c = def.cup;
     const run = this.isRun();
-    const stars = run ? 0 : Save.recordMake(this.hole, this.attempts);
-    if (run) Save.hardcoreClear(this.hole);
+    const stroke = this.isStroke();
+    const stars = (run || stroke) ? 0 : Save.recordMake(this.hole, this.attempts);
+    if (stroke) Save.recordNormal(this.hole, this.strokes);
+    if (run) { Save.hardcoreClear(this.hole); Save.markCleared(this.hole); }
     this.lastStars = stars; this.sunk = true;
     this.ballCur.set(c.x, c.y + BALL_R, c.z);
     this.timeScale = 0.4; this.later(900, () => { if (this.state === 'make') this.timeScale = 1; });
@@ -307,14 +349,15 @@ export class Game {
     this.rig.mode = 'celebrate'; { const cp = this.curPath, q = cp[Math.max(0, cp.length - 8)] || [c.x, 0, c.z + 1]; let dx = q[0] - c.x, dz = q[2] - c.z; if (Math.hypot(dx, dz) < 0.3) { dx = 0; dz = 1; } this.rig.orbitBase = Math.atan2(dx, dz); this.rig.look.set(c.x, c.y + 0.6, c.z); } this.rig.orbitA = 0; this.rig.cut = true;
     if (run && this.hole >= HOLE_COUNT) { this.showRunMakeBanner(); this.later(1200, () => { if (this.state === 'make') this.showRunEnd(true); }); }
     else if (run) this.showRunMakeBanner();
+    else if (stroke) this.showStrokeBanner(false);
     else this.showMakeBanner(stars);
     this.updateHud();
     this.later(1500, () => {
       if (this.state !== 'make' || (run && this.hole >= HOLE_COUNT)) return;
       $('makepanel').classList.add('on');
-      $('bNext').textContent = this.hole >= HOLE_COUNT ? 'SEE RESULTS ★' : (run ? 'NEXT HOLE ▶' : 'NEXT CHALLENGE ▶');
+      $('bNext').textContent = this.hole >= HOLE_COUNT ? (stroke ? 'SCORECARD' : 'SEE RESULTS ★') : (run || stroke ? 'NEXT HOLE ▶' : 'NEXT CHALLENGE ▶');
       $('bReplay').style.display = run ? 'none' : '';
-      $('bToSel').textContent = run ? 'End run' : 'Challenges';
+      $('bToSel').textContent = run ? 'End run' : 'Courses';
     });
     this.later(1100, () => this.fx.confetti(c.x, c.y + 1.2, c.z, 80));
   }
@@ -339,6 +382,71 @@ export class Game {
     this.missTimer = 1.25;
     this.updateHud();
   }
+  onLie() {
+    if (this.strokes >= STROKE_CAP) return this.onPickup();
+    const p = this.sim.finalPos;
+    const o = this.sim.shotOrigin || { x: p.x, y: p.y - BALL_R, z: p.z };
+    this.lie = { x: o.x, y: o.y, z: o.z };
+    this.ballCur.set(p.x, p.y, p.z); this.ballPrev.copy(this.ballCur);
+    this.ball.group.visible = true; this.ball.blob.visible = true;
+    this.frameAtLie();
+    this.setState('aim');
+    this.updateHud();
+    this.toast(`Lying ${this.strokes} of ${STROKE_CAP}`);
+  }
+  onPenalty() {
+    const sim = this.sim;
+    const p = this.ballCur;
+    this.strokes = Math.min(STROKE_CAP, this.strokes + 1);
+    if (sim.reason === 'water') {
+      this.fx.splash(p.x, (this.def.water[0] ? this.def.water[0].y : p.y), p.z);
+      this.audio.splash();
+      this.ball.group.visible = false; this.ball.blob.visible = false;
+    } else this.audio.miss();
+    if (this.strokes >= STROKE_CAP) {
+      this.showMissBanner(sim.reason === 'water' ? 'Water! +1' : 'Out of bounds! +1', 'That is 6. Picking it up.');
+      this.later(700, () => { if (this.strokes >= STROKE_CAP) this.onPickup(); });
+      return;
+    }
+    this.setState('penalty');
+    this.penaltyT = 1.15;
+    this.showMissBanner(sim.reason === 'water' ? 'Water! +1' : 'Out of bounds! +1', 'Back to where you hit it.');
+    this.updateHud();
+  }
+  resumeLie() {
+    const o = this.sim.shotOrigin || this.def.tee;
+    this.lie = { x: o.x, y: o.y, z: o.z };
+    this.sim.place(o.x, o.y, o.z);
+    this.ballCur.set(o.x, o.y + BALL_R, o.z); this.ballPrev.copy(this.ballCur);
+    this.ball.group.visible = true; this.ball.blob.visible = true; this.marker.visible = false;
+    this.hideBanner();
+    this.frameAtLie();
+    this.setState('aim');
+    this.updateHud();
+  }
+  onPickup() {
+    Save.recordNormal(this.hole, STROKE_CAP);
+    this.strokes = STROKE_CAP;
+    this.setState('make');
+    this.makeT = 0;
+    this.audio.miss();
+    this.showStrokeBanner(true);
+    this.updateHud();
+    this.later(900, () => {
+      if (this.state !== 'make') return;
+      $('makepanel').classList.add('on');
+      $('bNext').textContent = this.hole >= HOLE_COUNT ? 'SCORECARD' : 'NEXT HOLE ▶';
+      $('bReplay').style.display = '';
+      $('bToSel').textContent = 'Courses';
+    });
+  }
+  showStrokeBanner(pickup) {
+    const b = $('banner'); b.style.display = 'block';
+    const name = pickup ? 'Picked up' : scoreName(this.strokes);
+    const vs = this.strokes - PAR;
+    const rel = vs === 0 ? 'even' : (vs > 0 ? `+${vs}` : `${vs}`);
+    b.innerHTML = `<div class="big pop">${pickup ? 'PICKED UP' : 'IN THE CUP'}</div><div class="att">${name} · ${this.strokes} · ${rel}</div><div class="quip pop">${this.def.quipMake || ''}</div>`;
+  }
   onRunFail() {
     this.setState('runend');
     const cleared = Math.max(0, this.hole - 1);
@@ -354,8 +462,13 @@ export class Game {
     const h = Save.hardcore();
     $('runTitle').textContent = win ? 'HARDCORE CLEAR' : 'RUN OVER';
     $('runLead').textContent = win ? 'Nine holes. Nine shots.' : 'Back to hole 1';
-    $('runFar').textContent = win ? `This run: ${this.run.shots} shots.` : `Reached hole ${this.hole} of ${HOLE_COUNT}. Cleared ${Math.max(0, this.hole - 1)}.`;
-    $('runBest').textContent = `Best run: hole ${h.bestReached || 0} · Clears ${h.clears || 0}`;
+    const cleared = Math.max(0, this.hole - 1);
+    const far = win ? `This run: ${this.run.shots} shots.`
+      : (cleared <= 0 ? 'Missed the first hole. Nothing cleared yet.'
+        : `Cleared ${cleared} of ${HOLE_COUNT}, then missed on hole ${this.hole}.`);
+    $('runFar').textContent = far;
+    const best = (h.bestReached || 0) <= 0 ? 'Best run: none yet' : `Best run: ${h.bestCleared || 0} cleared · Reached hole ${h.bestReached}`;
+    $('runBest').textContent = `${best} · Full clears ${h.clears || 0}`;
     $('bRunAgain').textContent = win ? 'RUN IT BACK' : 'RESTART RUN';
     $('runend').classList.add('on');
   }
@@ -369,6 +482,7 @@ export class Game {
   retry() {
     if (this.isRun()) return;
     if (this.state === 'intro') { this.endIntro(); return; }
+    if (this.isStroke()) { this.startHole(this.hole, { intro: false, kind: 'stroke' }); return; }
     if (this.state !== 'rolling' && this.state !== 'miss' && this.state !== 'make' && this.state !== 'aim') return;
     if (this.state === 'rolling') { this.curPath.push([this.ballCur.x, this.ballCur.y, this.ballCur.z]); this.lastPath = this.curPath.slice(); }
     this.timeouts.forEach(clearTimeout); this.timeouts = [];
@@ -394,23 +508,69 @@ export class Game {
   updateHint() {
     const h = $('hint'); if (!h) return;
     const timed = this.state === 'aim' && this.def && this.def.kins.length;
-    h.textContent = this.state === 'aim' ? (timed ? 'Watch the timing window, then drag back from the ball' : (this.attempts === 0 ? 'Drag back from the ball to aim · drag elsewhere to look around' : 'Go again — one shot at a time')) : '';
+    const again = this.isStroke() ? 'Play the next stroke from where it stopped' : 'Go again — one shot at a time';
+    h.textContent = this.state === 'aim' ? (timed ? 'Watch the timing window, then drag back from the ball' : ((this.attempts === 0 && !this.isStroke()) || (this.isStroke() && this.strokes === 0) ? 'Drag back from the ball to aim · drag elsewhere to look around' : again)) : '';
     this.setGauge(false);
   }
   starsStr(n, total = 3) { return '★'.repeat(n) + '<span class="off">' + '☆'.repeat(total - n) + '</span>'; }
+  paintWind() {
+    const el = $('windpill');
+    if (!el) return;
+    const w = this.def && this.def.wind;
+    const show = !!(w && (this.state === 'aim' || this.state === 'intro' || this.state === 'rolling') && this.screen === 'hud');
+    el.style.display = show ? 'block' : 'none';
+    if (!show) return;
+    const cam = this.camera;
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+    const dir = new THREE.Vector3(w.x, 0, w.z);
+    const x = dir.dot(right), y = dir.dot(up);
+    const ang = Math.atan2(y, x) * 180 / Math.PI;
+    const arrow = $('windarrow');
+    if (arrow) arrow.style.transform = `rotate(${ang}deg)`;
+  }
+  roundVsPar() {
+    const card = Save.normal().card;
+    let sum = 0, holes = 0;
+    for (let i = 0; i < this.hole - 1; i++) if (card[i] != null) { sum += card[i]; holes++; }
+    sum += this.strokes;
+    if (this.strokes > 0) holes++;
+    if (!holes) return 'E';
+    const vs = sum - holes * PAR;
+    return vs === 0 ? 'E' : (vs > 0 ? `+${vs}` : `${vs}`);
+  }
   updateHud() {
     if (!this.def) return;
+    this.paintNodeLegend();
     if (this.isRun()) {
       const h = Save.hardcore();
       $('hName').textContent = `Hole ${this.hole}/${HOLE_COUNT} · ${this.def.title}`;
       $('hAtt').textContent = `Run: ${this.run.shots} shot${this.run.shots === 1 ? '' : 's'}`;
-      $('hStar').textContent = `Best: hole ${h.bestReached || 0}`;
+      const best = (h.bestCleared || 0) > 0 ? `${h.bestCleared} cleared` : ((h.bestReached || 0) > 0 ? `reached ${h.bestReached}` : 'none yet');
+      $('hStar').textContent = `Best: ${best}`;
+      return;
+    }
+    if (this.isStroke()) {
+      $('hName').textContent = `Hole ${this.hole}/${HOLE_COUNT} · ${this.def.title}`;
+      $('hAtt').textContent = `Stroke ${this.strokes} of ${STROKE_CAP}`;
+      $('hStar').textContent = `Round ${this.roundVsPar()}`;
       return;
     }
     const c = Save.ch(this.hole);
-    $('hName').textContent = `Challenge ${this.hole}/${HOLE_COUNT} · ${this.def.title}`;
+    $('hName').textContent = `${this.hole}/${HOLE_COUNT} · ${this.def.title}`;
     $('hAtt').textContent = `Attempts: ${this.attempts}`;
     $('hStar').innerHTML = c.stars ? `Best ${this.starsStr(c.stars)}` : 'Best ★ –';
+  }
+  paintNodeLegend() {
+    const el = $('nodelegend');
+    if (!el) return;
+    const on = this.showNodes && this.def && this.def.nodes && this.screen === 'hud';
+    el.style.display = on ? 'block' : 'none';
+    if (!on || el.dataset.ready) { if (!on) delete el.dataset.ready; return; }
+    const swatch = (c) => `<i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${c};margin-right:4px"></i>`;
+    el.innerHTML = `<div style="margin-bottom:2px">Gather spots (preview)</div>`
+      + `${swatch('#7dce4a')}Rough<br>${swatch('#e2c15a')}Bunker<br>${swatch('#3ec6e0')}Water edge<br>${swatch('#d07a45')}Rock<br>${swatch('#f4efe2')}Fringe`;
+    el.dataset.ready = '1';
   }
   showRunMakeBanner() {
     const b = $('banner'); b.style.display = 'block';
@@ -427,18 +587,80 @@ export class Game {
   }
   hideBanner() { $('banner').style.display = 'none'; $('banner').innerHTML = ''; }
 
-  buildSelect() {
+  courseProgressLine(id) {
+    Save.use(id);
+    if (this.mode.kind === 'stroke') {
+      const n = Save.normal();
+      return n.best == null ? 'No round yet' : `Best ${n.best} (${n.best - 27 >= 0 ? '+' : ''}${n.best - 27})`;
+    }
+    if (this.mode.kind === 'run') {
+      const h = Save.hardcore();
+      return `Best ${h.bestCleared || 0} cleared · ${h.clears || 0} full clear${h.clears === 1 ? '' : 's'}`;
+    }
+    const t = Save.totals();
+    return `★ ${t.stars}/27 · ${t.cleared}/9 cleared`;
+  }
+  buildCourseCards() {
+    const box = $('courselist'); box.innerHTML = '';
+    for (const c of COURSES) {
+      const open = Save.isCourseUnlocked(c.id);
+      const d = document.createElement('button');
+      d.type = 'button';
+      d.className = 'ccard' + (open ? '' : ' locked');
+      Save.use(c.id);
+      const prog = open ? this.courseProgressLine(c.id) : 'Locked — clear all 9 of the Training Course';
+      d.innerHTML = `<b>${open ? '' : '🔒 '}${c.name}</b><div class="bl">${c.blurb}</div><div class="pr">${prog}</div>`;
+      if (open) d.addEventListener('click', () => {
+        this.audio.ui();
+        this.setCourse(c.id);
+        this.selectView = 'holes';
+        this.buildSelect();
+      });
+      box.appendChild(d);
+    }
+    Save.use(this.courseId);
+  }
+  buildHoleGrid() {
     const g = $('grid'); g.innerHTML = '';
+    const emoji = EMOJI[this.courseId] || EMOJI.training;
+    Save.use(this.courseId);
     for (let n = 1; n <= HOLE_COUNT; n++) {
-      const c = Save.ch(n), un = Save.isUnlocked(n); const meta = buildHole(n);
+      const c = Save.ch(n), un = Save.isUnlocked(n); const meta = buildCourseHole(this.courseId, n);
       const d = document.createElement('div'); d.className = 'card' + (un ? '' : ' locked'); d.dataset.n = n;
-      d.innerHTML = `<div class="num">${n}</div><div class="ic">${EMOJI[n - 1]}</div><div class="nm">${meta.title}</div><div class="st">${c.stars ? this.starsStr(c.stars) : (un ? '<span class="off">☆☆☆</span>' : '')}</div><div class="bt">${c.best ? `best: ${c.best} ${c.best === 1 ? 'try' : 'tries'}` : (un ? 'not cleared' : '')}</div>${un ? '' : '<div class="lock">🔒</div>'}`;
-      if (un) d.addEventListener('click', () => { this.audio.init(); this.audio.ui(); this.startHole(n, { kind: 'challenge' }); });
+      const score = this.mode.kind === 'stroke'
+        ? (Save.normal().card[n - 1] != null ? `${Save.normal().card[n - 1]}` : (un ? '–' : ''))
+        : (c.stars ? this.starsStr(c.stars) : (un ? '<span class="off">☆☆☆</span>' : ''));
+      const sub = this.mode.kind === 'stroke'
+        ? (Save.normal().card[n - 1] != null ? scoreName(Save.normal().card[n - 1]) : (un ? 'not played' : ''))
+        : (c.best ? `best: ${c.best} ${c.best === 1 ? 'try' : 'tries'}` : (un ? 'not cleared' : ''));
+      d.innerHTML = `<div class="num">${n}</div><div class="ic">${emoji[n - 1] || '⛳'}</div><div class="nm">${meta.title}</div><div class="st">${this.mode.kind === 'stroke' ? score : score}</div><div class="bt">${sub}</div>${un ? '' : '<div class="lock">🔒</div>'}`;
+      if (un) d.addEventListener('click', () => { this.audio.init(); this.audio.ui(); this.startHole(n, { kind: this.mode.kind }); });
       g.appendChild(d);
     }
-    const t = Save.totals(); $('selsub').textContent = `Training course · ★ ${t.stars}/27 · ${t.cleared}/9 cleared — one shot, miss and go again`;
+  }
+  buildSelect() {
+    const courses = this.selectView !== 'holes';
+    const list = $('courselist'), grid = $('grid');
+    if (list) list.style.display = courses ? 'flex' : 'none';
+    if (grid) grid.style.display = courses ? 'none' : 'grid';
+    if (courses) {
+      $('selTitle').textContent = 'PICK A COURSE';
+      $('selsub').textContent = 'Course 2 opens after the Training Course is cleared, in any mode.';
+      if ($('bSelBack')) $('bSelBack').textContent = '◀ Title';
+      this.buildCourseCards();
+    } else {
+      const c = courseById(this.courseId);
+      $('selTitle').textContent = c.name;
+      const t = Save.totals();
+      $('selsub').textContent = this.mode.kind === 'stroke'
+        ? `${c.name} · par 27 · round in progress`
+        : (this.mode.kind === 'run' ? `${c.name} · one shot, a miss restarts the course` : `${c.name} · ★ ${t.stars}/27 · ${t.cleared}/9 cleared`);
+      if ($('bSelBack')) $('bSelBack').textContent = '◀ Courses';
+      this.buildHoleGrid();
+    }
   }
   openSelect() {
+    this.selectView = 'courses';
     this.buildSelect(); this.showScreen('select'); this.state = 'select'; this.menuReturn = 'select';
     this.aimDots.count = 0; this.arrow.visible = false; this.ghostDots.count = 0; this.ghostArrow.visible = false;
     if (this.def.id !== 1 || !this.view) this.loadView(1, true);
@@ -454,11 +676,34 @@ export class Game {
   }
   openResults() {
     this.timeouts.forEach(clearTimeout);
+    Save.use(this.courseId);
     const body = $('rbody'); body.innerHTML = '';
-    for (let n = 1; n <= HOLE_COUNT; n++) { const c = Save.ch(n); const m = buildHole(n); const tr = document.createElement('tr'); tr.innerHTML = `<td>${n}</td><td>${m.title}</td><td>${c.best || '–'}</td><td class="s">${c.stars ? '★'.repeat(c.stars) + '☆'.repeat(3 - c.stars) : '–'}</td>`; body.appendChild(tr); }
-    const t = Save.totals();
-    $('rtot').innerHTML = `<div><b>${t.stars}/27</b>stars</div><div><b>${t.attempts || '–'}</b>total attempts</div><div><b>${t.first}</b>first-try makes</div><div><b>${t.near}</b>near misses</div>`;
-    $('rtitle').textContent = `“${Save.ratingTitle()}”`;
+    const head = document.querySelector('#results table.rt thead tr');
+    const courseName = courseById(this.courseId).name;
+    if (this.mode.kind === 'stroke') {
+      if (head) head.innerHTML = '<th>#</th><th>Hole</th><th>Par</th><th>Strokes</th>';
+      const card = Save.normal().card;
+      let sum = 0, played = 0;
+      for (let n = 1; n <= HOLE_COUNT; n++) {
+        const m = buildCourseHole(this.courseId, n);
+        const s = card[n - 1];
+        if (s != null) { sum += s; played++; }
+        const tr = document.createElement('tr');
+        const vs = s == null ? '–' : (s - PAR === 0 ? 'E' : (s - PAR > 0 ? `+${s - PAR}` : `${s - PAR}`));
+        tr.innerHTML = `<td>${n}</td><td>${m.title}</td><td>3</td><td class="s">${s == null ? '–' : `${s} (${vs})`}</td>`;
+        body.appendChild(tr);
+      }
+      const best = Save.normal().best;
+      const vs = played ? sum - played * PAR : 0;
+      $('rtot').innerHTML = `<div><b>${played ? sum : '–'}</b>strokes</div><div><b>${played ? (vs === 0 ? 'E' : (vs > 0 ? '+' + vs : vs)) : '–'}</b>vs par</div><div><b>${best == null ? '–' : best}</b>best total</div><div><b>27</b>par</div>`;
+      $('rtitle').textContent = best == null ? `${courseName} · no finished round yet` : `${courseName} · best ${best} (${best - 27 >= 0 ? '+' : ''}${best - 27})`;
+    } else {
+      if (head) head.innerHTML = '<th>#</th><th>Challenge</th><th>Tries</th><th>Stars</th>';
+      for (let n = 1; n <= HOLE_COUNT; n++) { const c = Save.ch(n); const m = buildCourseHole(this.courseId, n); const tr = document.createElement('tr'); tr.innerHTML = `<td>${n}</td><td>${m.title}</td><td>${c.best || '–'}</td><td class="s">${c.stars ? '★'.repeat(c.stars) + '☆'.repeat(3 - c.stars) : '–'}</td>`; body.appendChild(tr); }
+      const t = Save.totals();
+      $('rtot').innerHTML = `<div><b>${t.stars}/27</b>stars</div><div><b>${t.attempts || '–'}</b>total attempts</div><div><b>${t.first}</b>first-try makes</div><div><b>${t.near}</b>near misses</div>`;
+      $('rtitle').textContent = `${courseName} · “${Save.ratingTitle()}”`;
+    }
     this.showScreen('results'); this.state = 'results'; this.hideBanner(); $('makepanel').classList.remove('on');
   }
   openSettings() { this.syncSettings(); $('settings').classList.add('on'); this.prevAudio = true; }
@@ -467,15 +712,27 @@ export class Game {
   bindUI() {
     const tap = (id, fn) => { const el = $(id); el.addEventListener('click', (e) => { e.preventDefault(); this.audio.init(); this.audio.ui(); fn(e); }); };
     tap('bPlay', () => {
+      if (!Save.isCourseUnlocked(this.courseId)) this.setCourse('training');
+      Save.use(this.courseId);
       if (this.mode.kind === 'run') { this.run = { active: true, shots: 0 }; Save.hardcoreBumpRun(); this.startHole(1, { kind: 'run' }); return; }
+      if (this.mode.kind === 'stroke') {
+        const card = Save.normal().card;
+        if (card.every((s) => s != null)) Save.newRound();
+        let n = 1;
+        const fresh = Save.normal().card;
+        for (let i = 1; i <= HOLE_COUNT; i++) if (fresh[i - 1] == null) { n = i; break; }
+        this.startHole(n, { kind: 'stroke' });
+        return;
+      }
       let n = 1; for (let i = 1; i <= HOLE_COUNT; i++) { if (Save.isUnlocked(i) && !Save.ch(i).cleared) { n = i; break; } n = i; }
       this.startHole(n, { kind: 'challenge' });
     });
     tap('bSelect', () => this.openSelect());
     tap('bResultsT', () => this.openResults()); tap('bSettingsT', () => this.openSettings());
-    tap('bSelBack', () => this.openTitle()); tap('bSelRes', () => this.openResults()); tap('bSelSet', () => this.openSettings());
+    tap('bSelBack', () => { if (this.selectView === 'holes') { this.selectView = 'courses'; this.buildSelect(); } else this.openTitle(); });
+    tap('bSelRes', () => this.openResults()); tap('bSelSet', () => this.openSettings());
     tap('bGear', () => this.openSettings()); tap('bMenu', () => { if (this.isRun()) this.openTitle(); else this.openSelect(); });
-    document.querySelectorAll('#modepick .mode').forEach(btn => btn.addEventListener('click', () => { if (btn.disabled) return; this.audio.ui(); this.setMode(btn.dataset.mode); }));
+    document.querySelectorAll('.mode').forEach(btn => btn.addEventListener('click', () => { if (btn.disabled) return; this.audio.ui(); this.setMode(btn.dataset.mode); if (this.screen === 'select') this.buildSelect(); }));
     tap('hudinfo', () => {
       if (this.state === 'intro' || this.clueOpen) this.closeClue();
       else if (this.def && (this.state === 'aim' || this.state === 'rolling' || this.state === 'miss' || this.state === 'make')) this.openClue();
@@ -486,12 +743,20 @@ export class Game {
     tap('pipshow', () => { this.pipDismissed = false; });
     tap('bRecenter', () => this.recenter());
     tap('retrybtn', () => this.retry());
-    tap('bNext', () => { if (this.isRun()) this.startHole(this.hole + 1); else if (this.hole >= HOLE_COUNT) this.openResults(); else this.startHole(this.hole + 1); });
-    tap('bReplay', () => { if (!this.isRun()) this.startHole(this.hole, { intro: false, kind: 'challenge' }); });
+    tap('bNext', () => {
+      const kind = this.rulesKind;
+      if (this.hole >= HOLE_COUNT && !this.isRun()) this.openResults();
+      else this.startHole(this.hole + 1, { kind });
+    });
+    tap('bReplay', () => { if (!this.isRun()) this.startHole(this.hole, { intro: false, kind: this.rulesKind }); });
     tap('bToSel', () => { if (this.isRun()) this.openTitle(); else this.openSelect(); });
     tap('bRunAgain', () => { $('runend').classList.remove('on'); this.run = { active: true, shots: 0 }; Save.hardcoreBumpRun(); this.startHole(1, { kind: 'run' }); });
     tap('bRunTitle', () => this.openTitle());
-    tap('bRSel', () => this.openSelect()); tap('bRAgain', () => this.startHole(1, { kind: 'challenge' }));
+    tap('bRSel', () => this.openSelect());
+    tap('bRAgain', () => {
+      if (this.mode.kind === 'stroke') { Save.newRound(); this.startHole(1, { kind: 'stroke' }); }
+      else this.startHole(1, { kind: this.mode.kind === 'run' ? 'run' : 'challenge' });
+    });
     let armed = false; const rr = (id) => { const el = $(id); el.addEventListener('click', () => { if (!armed) { armed = true; el.textContent = 'Tap again to confirm'; setTimeout(() => { armed = false; el.textContent = 'Reset progress'; }, 2500); return; } armed = false; el.textContent = 'Reset progress'; Save.resetProgress(); this.toast('Progress reset'); this.syncSettings(); if (this.screen === 'results') this.openResults(); if (this.screen === 'select') this.buildSelect(); if (this.screen === 'hud') this.openSelect(); }); };
     rr('bResetProg'); rr('bRReset');
     tap('bSetClose', () => { $('settings').classList.remove('on'); if (this.screen === 'select') this.buildSelect(); });
@@ -611,7 +876,7 @@ export class Game {
 
   updateGhost() {
     if (this.state !== 'aim' || !Save.settings.ghost || !this.lastShot) { this.ghostDots.count = 0; this.ghostArrow.visible = false; return; }
-    const t = this.def.tee; this.setDots(this.ghostDots, this.ghostArrow, { x: t.x, y: t.y, z: t.z }, this.lastShot.yaw, this.lastShot.power, false);
+    const t = this.shotOrigin(); this.setDots(this.ghostDots, this.ghostArrow, { x: t.x, y: t.y, z: t.z }, this.lastShot.yaw, this.lastShot.power, false);
   }
 
   // ---------------------------------------------------------------- frame
@@ -639,6 +904,7 @@ export class Game {
     // state timers
     if (this.state === 'intro') { this.introT += dt; this.refreshClue(); }
     if (this.state === 'miss') { this.missTimer -= dt; if (this.missTimer <= 0) this.retry(); }
+    if (this.state === 'penalty') { this.penaltyT -= dt; if (this.penaltyT <= 0) this.resumeLie(); }
     if (this.state === 'make') this.makeT += dt;
     if (this.state === 'title' || this.state === 'select') { this.titleOrbit += dt * 0.12; this.titleCam(); }
 
@@ -647,6 +913,10 @@ export class Game {
     if (this.state === 'rolling' || this.state === 'make' || this.state === 'miss') {
       b.position.lerpVectors(this.ballPrev, this.ballCur, this.state === 'rolling' ? alpha : 1);
     } else b.position.copy(this.ballCur);
+    if (this.state === 'aim' && this.sim && this.sim.stick && this.sim.finalPos) {
+      const p = this.sim.finalPos;
+      this.ballCur.set(p.x, p.y, p.z); b.position.copy(this.ballCur);
+    }
     if (this.sunk) { const k = Math.min(1, this.makeT / 0.35); const c = this.def.cup; b.position.set(c.x, c.y + BALL_R - k * 0.28, c.z); b.scale.setScalar(1 - k * 0.15); }
     const v = this.ballVel; const sp = Math.hypot(v.x, v.z);
     if (this.state === 'rolling' && sp > 0.01) { const ax = new THREE.Vector3(v.z, 0, -v.x).normalize(); this.ball.mesh.rotateOnWorldAxis(ax, sp * dt * this.timeScale / BALL_R); }
@@ -668,7 +938,7 @@ export class Game {
       this.aim.yaw = this.rig.yaw + this.aim.yawOff;
     }
     if (this.state === 'aim') {
-      const t = this.def.tee;
+      const t = this.shotOrigin();
       if (this.aim.active && !this.aim.cancel && this.aim.power > 0) {
         this.setDots(this.aimDots, this.arrow, { x: t.x, y: t.y, z: t.z }, this.aim.yaw, this.aim.power, true);
         this.setGauge(true); const pc = Math.round(this.aim.power * 100); $('gpct').textContent = `${pc}%`; $('gfill').style.width = `${pc}%`;
@@ -680,7 +950,9 @@ export class Game {
     // camera
     if (this.state !== 'title' && this.state !== 'select') {
       if (this.state === 'rolling' && !Save.settings.follow) this.rig.mode = 'aim';
-      this.rig.update(dt, this.state === 'aim' ? new THREE.Vector3(this.def.tee.x, this.def.tee.y + BALL_R, this.def.tee.z) : b.position, this.state === 'rolling' ? v : null, { follow: Save.settings.follow, cup: this.def.cup });
+      const o = this.shotOrigin();
+      this.rig.update(dt, this.state === 'aim' ? new THREE.Vector3(o.x, o.y + BALL_R, o.z) : b.position, this.state === 'rolling' ? v : null, { follow: Save.settings.follow, cup: this.def.cup });
+      this.paintWind();
       if (this.state === 'aim') this.guardAimFraming();
     }
     followSun(this.lights.sun, this.state === 'title' || this.state === 'select' ? new THREE.Vector3(this.def.tee.x, this.def.tee.y, this.def.tee.z - 8) : this.camera.position.clone().lerp(b.position, 0.6));
@@ -693,7 +965,7 @@ export class Game {
 
   /** Pull a broken aim camera back behind the ball. Ignores a deliberate orbit that is still a sane height. */
   guardAimFraming() {
-    const r = this.rig, t = this.def.tee, cam = this.camera;
+    const r = this.rig, t = this.shotOrigin(), cam = this.camera;
     const finite = [cam.position.x, cam.position.y, cam.position.z, r.dist, r.pitch, r.yaw].every(Number.isFinite);
     const poseOk = finite && r.dist >= 2.5 && r.dist <= 11 && r.pitch >= 0.18 && r.pitch <= 1.02 && cam.position.y >= t.y + 0.9;
     const b = this.ballScreen();
@@ -704,6 +976,7 @@ export class Game {
     if (orbiting && poseOk) return;
     r.pitchT = 0.42; r.distT = 4.6; r.pitch = 0.42; r.dist = 4.6;
     const focus = new THREE.Vector3(t.x, t.y + BALL_R, t.z);
+    this.lie = { x: t.x, y: t.y, z: t.z };
     r.snapTo(focus, this.def.camYaw ?? 0);
     r.update(0, focus, null, { follow: false, cup: this.def.cup });
   }
@@ -748,6 +1021,14 @@ export class Game {
   }
   framePipCamera() {
     const cam = this.pipCam, ks = this.def.kins;
+    if (this.def.pip) {
+      const p = this.def.pip;
+      cam.up.set(0, 1, 0);
+      cam.fov = p.fov || 44;
+      cam.position.set(p.x, p.y, p.z);
+      cam.lookAt(p.lx, p.ly, p.lz);
+      return;
+    }
     const mid = new THREE.Vector3();
     for (const k of ks) mid.add(new THREE.Vector3(k.motion.cx, k.motion.cy, k.motion.cz));
     mid.multiplyScalar(1 / ks.length);
@@ -858,6 +1139,7 @@ export class Game {
       holeInfo(n) { const d = buildHole(n); return { n, title: d.title, pete: d.pete, tee: d.tee, cup: d.cup, killY: d.killY, water: d.water, kins: d.kins.map(k => ({ name: k.name, motion: k.motion })), pieces: d.pieces.length, ringRadii: d.ringRadii, solution: SOL[n] || null }; },
       solution(n) { const s = SOL[n]; return s ? { yaw: s.yaw, power: s.power, t: s.t || 0 } : null; },
       unlockAll() { Save.set('unlockAll', true); self.syncSettings(); if (self.screen === 'select') self.buildSelect(); return true; },
+      recordNormal(n, strokes) { Save.use(self.courseId); return Save.recordNormal(n, strokes); },
       finishRound() { for (let n = 1; n <= HOLE_COUNT; n++) { const c = Save.ch(n); if (!c.cleared) Save.recordMake(n, 1); } self.openResults(); return Save.totals(); },
       resetProgress() { Save.resetProgress(); return true; },
       openSelect() { self.openSelect(); }, openResults() { self.openResults(); }, openTitle() { self.openTitle(); },
