@@ -1,14 +1,16 @@
-// The two playable courses. Training layouts live in course.js and are not edited here.
+// Playable courses, in unlock order. Training layouts live in course.js.
 import { HOLES as trainingHoles } from './course.js';
 import { HOLES as course2Holes } from './course2.js';
+import { HOLES as course3Holes } from './course3.js';
 
 export const HOLE_COUNT = 9;
+export const COURSE_ORDER = ['training', 'course2', 'course3'];
 
 export const COURSES = [
   {
     id: 'training',
     name: 'Training Course',
-    blurb: 'The original nine.',
+    blurb: 'The original nine. Open on both tracks.',
     holes: trainingHoles,
   },
   {
@@ -17,6 +19,13 @@ export const COURSES = [
     blurb: 'Slopes, wind, and moving parts. Par 3s.',
     holes: course2Holes,
     requires: 'training',
+  },
+  {
+    id: 'course3',
+    name: 'Course 3',
+    blurb: 'Turntables, a loop, and tighter lines.',
+    holes: course3Holes,
+    requires: 'course2',
   },
 ];
 

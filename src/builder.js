@@ -146,6 +146,18 @@ export class Builder {
     const [wx, wz] = this.pt(cx, cz); const [dx, dz] = this._vec([ax, az]);
     return this.kin({ name, parts, motion: { type: 'slide', cx: wx, cy, cz: wz, ax: dx, ay, az: dz, period, phase, baseYaw: this.T.th } });
   }
+  /** Spinning disc the ball can ride. omega is radians per second around world Y. */
+  turntable(name, cx, cy, cz, radius, omega) {
+    const [wx, wz] = this.pt(cx, cz);
+    const k = this.kin({
+      name,
+      ride: true,
+      loose: true,
+      parts: [{ k: 'cyl', r: radius, sy: 0.16, oy: 0, mat: 'wood', bevel: 0 }],
+      motion: { type: 'spin', cx: wx, cy, cz: wz, axis: 'y', w: omega, phase: 0, baseYaw: this.T.th },
+    });
+    return k;
+  }
   spinner(name, parts, cx, cy, cz, w, phase = 0) {
     const [wx, wz] = this.pt(cx, cz);
     return this.kin({ name, parts, motion: { type: 'spin', cx: wx, cy, cz: wz, axis: 'y', w, phase, baseYaw: this.T.th } });
@@ -156,7 +168,9 @@ export class Builder {
     if (!this.def.nodes) this.def.nodes = [];
     for (const s of list) {
       const [x, z] = this.pt(s.x, s.z);
-      this.def.nodes.push({ x: +x.toFixed(3), z: +z.toFixed(3), zone: s.zone, radius: s.radius ?? 0.6 });
+      const node = { x: +x.toFixed(3), z: +z.toFixed(3), zone: s.zone, radius: s.radius ?? 0.6 };
+      if (s.ride) node.ride = { name: s.ride.name, lx: s.ride.lx, lz: s.ride.lz };
+      this.def.nodes.push(node);
     }
     return this;
   }

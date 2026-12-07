@@ -49,7 +49,7 @@ function room() { return Math.max(0, (data.capacity || GATHER.bagCapacity) - use
 function rollHole(spots, forceAll) {
   return activateSpots(spots || [], forceAll).map((index) => {
     const spot = spots[index];
-    return { index, x: spot.x, z: spot.z, radius: spot.radius || GATHER.nodeRadius, zone: spot.zone, material: rollMaterial(spot.zone), got: false };
+    return { index, x: spot.x, z: spot.z, radius: spot.radius || GATHER.nodeRadius, zone: spot.zone, material: rollMaterial(spot.zone), got: false, ride: spot.ride || null };
   });
 }
 

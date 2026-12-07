@@ -41,7 +41,11 @@ h1,h2,h3{margin:0;font-weight:900;letter-spacing:.02em}
   border-radius:14px;padding:8px 4px 7px;font:inherit;font-weight:900;font-size:13px;letter-spacing:.04em;cursor:pointer;line-height:1.15}
 .mode small{display:block;font-weight:700;font-size:10px;letter-spacing:0;opacity:.82;margin-top:4px;line-height:1.25}
 .mode.on{background:linear-gradient(#ef5a3c,var(--red));border-color:#fff;box-shadow:0 4px 0 #8a1f18}
-.mode.soon{opacity:.5;cursor:default}
+.gamepick{flex:1;appearance:none;border:2px solid rgba(255,200,61,.75);background:rgba(20,12,6,.78);color:var(--cream);
+  border-radius:14px;padding:8px 4px 7px;font:inherit;font-weight:900;font-size:13px;letter-spacing:.04em;cursor:pointer;line-height:1.15}
+.gamepick small{display:block;font-weight:700;font-size:10px;letter-spacing:0;opacity:.82;margin-top:4px;line-height:1.25}
+.gamepick.on{background:linear-gradient(#34b3aa,var(--teal));border-color:#fff;box-shadow:0 4px 0 #0f5a56}
+#trickpick,#seltrick{display:none;width:min(94vw,440px)}
 .row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
 .panel{background:linear-gradient(rgba(40,24,12,.92),rgba(30,18,8,.94));border:3px solid var(--gold);border-radius:22px;padding:18px;
   box-shadow:0 14px 40px rgba(0,0,0,.5);max-width:min(94vw,520px);width:100%}
@@ -76,6 +80,7 @@ h1,h2,h3{margin:0;font-weight:900;letter-spacing:.02em}
 .ccard b{display:block;font-size:22px}
 .ccard .bl{font-size:14px;font-weight:700;margin-top:2px}
 .ccard .pr{margin-top:6px;font-size:13px;font-weight:800;color:#8a3b12}
+.ccard .pr .off{opacity:.45}
 .ccard.locked{filter:grayscale(.8) brightness(.75);cursor:default}
 #windpill{position:absolute;left:50%;top:calc(var(--sat) + 78px);transform:translateX(-50%);display:none;z-index:6;font-weight:900;letter-spacing:.08em}
 #windarrow{display:inline-block;margin-right:6px}
@@ -179,12 +184,15 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
   </section>
 
   <section id="title" class="screen">
-    <div class="logo"><small>EXIT 42 · SINCE 1987</small>PETE'S<br>PUTT-PUTT<em>TRAINING &amp; COURSE 2</em></div>
+    <div class="logo"><small>EXIT 42 · SINCE 1987</small>PETE'S<br>PUTT-PUTT<em>PAR 3 &amp; TRICK SHOT</em></div>
     <div class="stack">
       <div id="modepick" class="modes">
-        <button type="button" class="mode" data-mode="normal">NORMAL<small>Par 3. Up to 6 strokes.</small></button>
-        <button type="button" class="mode" data-mode="hard">HARD<small>One shot. Retry the hole.</small></button>
-        <button type="button" class="mode" data-mode="hardcore">HARDCORE<small>One shot. Miss ends the run.</small></button>
+        <button type="button" class="gamepick" data-game="par3">PAR 3<small>Strokes, a 6 cap, and gathering.</small></button>
+        <button type="button" class="gamepick" data-game="trick">TRICK SHOT<small>One shot. Retry or Hardcore.</small></button>
+      </div>
+      <div id="trickpick" class="modes">
+        <button type="button" class="mode" data-mode="hard">RETRY<small>Miss and try the hole again.</small></button>
+        <button type="button" class="mode" data-mode="hardcore">HARDCORE<small>A miss restarts the course.</small></button>
       </div>
       <button class="btn gold" id="bPlay">▶ PLAY</button>
       <button class="btn teal" id="bSelect">COURSES</button>
@@ -194,11 +202,14 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
 
   <section id="select" class="screen">
     <h2 id="selTitle">PICK A COURSE</h2>
-    <div class="sub" id="selsub">Clear the Training Course, in any mode, to open Course 2.</div>
-    <div id="selmodes" class="modes">
-      <button type="button" class="mode" data-mode="normal">NORMAL<small>Par 3. Up to 6 strokes.</small></button>
-      <button type="button" class="mode" data-mode="hard">HARD<small>One shot. Retry the hole.</small></button>
-      <button type="button" class="mode" data-mode="hardcore">HARDCORE<small>One shot. Miss ends the run.</small></button>
+    <div class="sub" id="selsub">Par 3 and Trick Shot each keep their own course progress.</div>
+    <div id="selgames" class="modes">
+      <button type="button" class="gamepick" data-game="par3">PAR 3<small>Strokes and gathering.</small></button>
+      <button type="button" class="gamepick" data-game="trick">TRICK SHOT<small>Retry or Hardcore.</small></button>
+    </div>
+    <div id="seltrick" class="modes">
+      <button type="button" class="mode" data-mode="hard">RETRY<small>Try the hole again.</small></button>
+      <button type="button" class="mode" data-mode="hardcore">HARDCORE<small>Miss restarts the course.</small></button>
     </div>
     <div id="courselist" class="courselist"></div>
     <div id="grid"></div>

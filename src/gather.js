@@ -29,8 +29,10 @@ export const GATHER = {
   craftBuyback: {},
   chests: {
     normal: { common: [2, 4], gold: [10, 20] },
-    hard: { common: [2, 3], uncommonChance: 0.25, gold: [15, 30] },
-    hardcore: { uncommon: 2, rareChance: 0.2 },
+    // Trick Shot Retry. One uncommon at these odds, not a guaranteed rare.
+    hard: { common: [2, 3], uncommonChance: 0.25, uncommonCount: 1, gold: [15, 30] },
+    // Same odds as Retry, twice the haul. Not a better drop table.
+    hardcore: { common: [4, 6], uncommonChance: 0.25, uncommonCount: 2, gold: [30, 60] },
   },
 };
 
@@ -95,7 +97,10 @@ export function rollChest(mode) {
     for (let i = 0; i < n; i++) items.push(pick(COMMONS));
   }
   if (spec.uncommon) for (let i = 0; i < spec.uncommon; i++) items.push(pick(UNCOMMONS));
-  if (spec.uncommonChance && Math.random() < spec.uncommonChance) items.push(pick(UNCOMMONS));
+  if (spec.uncommonChance && Math.random() < spec.uncommonChance) {
+    const n = spec.uncommonCount || 1;
+    for (let i = 0; i < n; i++) items.push(pick(UNCOMMONS));
+  }
   if (spec.rareChance && Math.random() < spec.rareChance) items.push(pick(RARES));
   const gold = spec.gold ? randInt(spec.gold[0], spec.gold[1]) : 0;
   return { mode, items, gold };

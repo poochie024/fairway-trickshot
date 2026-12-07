@@ -29,6 +29,7 @@ export class Sim {
     this.outcome = null; this.reason = null; this.shotTicks = 0; this.restCount = 0;
     this.lastHit = null; this.bounces = [];
     this.shotOrigin = null; this.padLatch = false; this.rideId = null; this.stick = null; this.relSp = 0;
+    this.onLoop = false; this.loopA = 0; this.loopSpeed = 0;
     this._syncKin(this.clock);
     this.prevV = { x: 0, y: 0, z: 0 };
   }
@@ -86,7 +87,9 @@ export class Sim {
     const body = w.createRigidBody(R.RigidBodyDesc.kinematicPositionBased());
     for (const part of k.parts) {
       if (part.deco) continue;
-      const d = R.ColliderDesc.cuboid(part.sx / 2, part.sy / 2, part.sz / 2)
+      const d = (part.k === 'cyl'
+        ? R.ColliderDesc.cylinder((part.sy || 0.2) / 2, part.r)
+        : R.ColliderDesc.cuboid(part.sx / 2, part.sy / 2, part.sz / 2))
         .setTranslation(part.ox || 0, part.oy || 0, part.oz || 0)
         .setRotation(yawPitchQuat(part.rot || 0, part.pitch || 0, part.roll || 0))
         .setFriction(part.fric ?? 0.05).setRestitution(k.ride ? 0 : (part.rest ?? 0.6))
@@ -145,23 +148,46 @@ export class Sim {
       }
       if (hit) this.surf = hit;   // later overlays win, so a pad painted on sand stays a pad
     }
+    if (this._loopStep(b, pos, v)) return;
     const wind = this.def.wind;
     let nv = { x: v.x, y: v.y, z: v.z };
     if (wind) { nv.x += wind.x * DT; nv.z += wind.z * DT; }
     const ride = g && this.surf && this.surf.kin && this.surf.k && this.surf.k.ride ? this.surf.k : null;
     this.rideId = ride;
     if (g && ride) {
-      const plat = this._platVel(ride);
-      let rx = nv.x - plat.x, rz = nv.z - plat.z;
-      const sp = Math.hypot(rx, rz);
-      const s = SURF.turf;
-      if (sp > 1e-6) {
-        const dec = (s.a0 + s.a1 * sp) * DT;
-        const f = Math.max(0, sp - dec) / sp;
-        rx *= f; rz *= f;
+      const spin = ride.motion && ride.motion.type === 'spin' && ride.motion.axis === 'y';
+      if (spin) {
+        const m = ride.motion;
+        const dx = pos.x - m.cx, dz = pos.z - m.cz;
+        const tx = m.w * dz, tz = -m.w * dx;
+        let rx = nv.x - tx, rz = nv.z - tz;
+        const sp = Math.hypot(rx, rz);
+        const a0 = ride.loose ? 0.2 : SURF.turf.a0;
+        const a1 = ride.loose ? 0.02 : SURF.turf.a1;
+        if (sp > 1e-6) {
+          const dec = (a0 + a1 * sp) * DT;
+          const f = Math.max(0, sp - dec) / sp;
+          rx *= f; rz *= f;
+        }
+        const ang = m.w * DT, c = Math.cos(ang), s = Math.sin(ang);
+        const ndx = dx * c + dz * s, ndz = -dx * s + dz * c;
+        const rx2 = rx * c + rz * s, rz2 = -rx * s + rz * c;
+        b.setTranslation({ x: m.cx + ndx, y: pos.y, z: m.cz + ndz }, true);
+        nv.x = rx2 + m.w * ndz; nv.z = rz2 - m.w * ndx;
+        this.relSp = Math.hypot(rx2, rz2);
+      } else {
+        const plat = this._platVel(ride);
+        let rx = nv.x - plat.x, rz = nv.z - plat.z;
+        const sp = Math.hypot(rx, rz);
+        const s = SURF.turf;
+        if (sp > 1e-6) {
+          const dec = (s.a0 + s.a1 * sp) * DT;
+          const f = Math.max(0, sp - dec) / sp;
+          rx *= f; rz *= f;
+        }
+        nv.x = rx + plat.x; nv.z = rz + plat.z;
+        this.relSp = Math.hypot(rx, rz);
       }
-      nv.x = rx + plat.x; nv.z = rz + plat.z;
-      this.relSp = Math.hypot(rx, rz);
       b.setLinvel(nv, true);
     } else if (g) {
       const p = this.surf || {};
@@ -274,7 +300,7 @@ export class Sim {
     b.setEnabled(false);
     this.shotOrigin = { x, y, z };
     this.state = 'aim'; this.outcome = null; this.reason = null;
-    this.padLatch = false; this.rideId = null; this.restCount = 0; this.stick = null;
+    this.padLatch = false; this.rideId = null; this.restCount = 0; this.stick = null; this.onLoop = false;
   }
   /** Step the obstacle clock while the ball waits (aiming). A ferry lie keeps moving. */
   wait(ticks) {
@@ -287,6 +313,42 @@ export class Sim {
     this.finalPos = p;
     this.ballBody.setTranslation(p, true);
     this.shotOrigin = { x: p.x, y: p.y - BALL_R, z: p.z };
+  }
+  /** Scripted vertical loop. Only holes that set def.loop use it. A full turn exits at the bottom, still moving forward. */
+  _loopStep(b, pos, v) {
+    const L = this.def.loop;
+    if (!L) return false;
+    const r = L.r;
+    if (this.onLoop) {
+      this.loopSpeed += GRAVITY * Math.sin(this.loopA) * DT;
+      this.loopSpeed *= Math.max(0, 1 - 0.12 * DT);
+      if (this.loopSpeed < (L.bail ?? 2.2) && this.loopA < Math.PI) {
+        const ty = Math.sin(this.loopA), tz = -Math.cos(this.loopA);
+        this.onLoop = false;
+        b.setLinvel({ x: 0, y: ty * Math.max(0, this.loopSpeed), z: tz * Math.max(0, this.loopSpeed) }, true);
+        return false;
+      }
+      this.loopA += (Math.max(0, this.loopSpeed) / r) * DT;
+      if (this.loopA >= Math.PI * 2) {
+        this.onLoop = false;
+        b.setTranslation({ x: L.cx, y: L.y0 + BALL_R + 0.02, z: L.cz - r - 0.35 }, true);
+        b.setLinvel({ x: 0, y: 0.4, z: -Math.max(3, this.loopSpeed) }, true);
+        return true;
+      }
+      const a = this.loopA;
+      b.setTranslation({ x: L.cx, y: L.cy - r * Math.cos(a), z: L.cz - r * Math.sin(a) }, true);
+      b.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      this.grounded = true;
+      return true;
+    }
+    const dx = pos.x - L.cx, dz = pos.z - L.cz, dy = pos.y - (L.y0 + BALL_R);
+    if (Math.hypot(dx, dz) < 0.7 && Math.abs(dy) < 0.45 && v.z < -(L.min ?? 8) && Math.abs(v.x) < 2.2) {
+      this.onLoop = true;
+      this.loopA = 0.04;
+      this.loopSpeed = Math.hypot(v.x, v.y, v.z);
+      return true;
+    }
+    return false;
   }
   _platVel(k) {
     const t1 = this.clock * DT, t0 = (this.clock - 1) * DT;
@@ -304,7 +366,7 @@ export class Sim {
     const d = headingDir(yaw);
     b.setLinvel({ x: d[0] * sp, y: 0, z: d[1] * sp }, true);
     this.state = 'rolling'; this.shotTicks = 0; this.restCount = 0; this.prevV = { x: d[0] * sp, y: 0, z: d[1] * sp };
-    this.bounces = []; this.lastHit = null; this.padLatch = false; this.rideId = null; this.stick = null;
+    this.bounces = []; this.lastHit = null; this.padLatch = false; this.rideId = null; this.stick = null; this.onLoop = false;
     this.shotOrigin = { x: t.x, y: t.y, z: t.z };
   }
 

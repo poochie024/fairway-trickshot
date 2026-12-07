@@ -2,8 +2,8 @@
 export const MODES = {
   hard: {
     id: 'hard',
-    name: 'Hard',
-    blurb: 'One shot. Retry the hole.',
+    name: 'Retry',
+    blurb: 'Miss and try the hole again.',
     kind: 'challenge',
     available: true,
   },
@@ -16,8 +16,8 @@ export const MODES = {
   },
   normal: {
     id: 'normal',
-    name: 'Normal',
-    blurb: 'Par 3. Up to 6 strokes.',
+    name: 'Par 3',
+    blurb: 'Stroke play. Gather as you go.',
     kind: 'stroke',
     available: true,
     par: 3,

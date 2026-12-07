@@ -6,7 +6,8 @@ const defSettings = { sound: true, follow: true, ghost: true, haptics: true, int
 const blankHole = () => ({ cleared: false, best: 0, stars: 0, makes: 0, near: 0, tries: 0 });
 const blankHC = () => ({ bestReached: 0, bestCleared: 0, clears: 0, runs: 0 });
 const blankNormal = () => ({ card: Array(N).fill(null), best: null, bestCard: null, rounds: 0 });
-const blankCourse = () => ({ ch: Array.from({ length: N }, blankHole), hardcore: blankHC(), normal: blankNormal() });
+const blankTrack = () => ({ holes: Array(N).fill(false), cleared: false });
+const blankCourse = () => ({ ch: Array.from({ length: N }, blankHole), hardcore: blankHC(), normal: blankNormal(), tracks: { par3: blankTrack(), trick: blankTrack() } });
 
 function mergeCourse(raw) {
   const b = blankCourse();
@@ -18,11 +19,37 @@ function mergeCourse(raw) {
   const card = Array.isArray(raw.normal && raw.normal.card) ? raw.normal.card.slice(0, N) : [];
   while (card.length < N) card.push(null);
   b.normal = { ...blankNormal(), ...(raw.normal || {}), card };
+  b.tracks = inferTracks(b, raw && raw.tracks);
   return b;
 }
 
+/** Map an older save onto the two tracks. A clear with no recorded mode counts as Par 3. */
+function inferTracks(c, saved) {
+  if (saved && saved.par3 && saved.trick && saved._migrated) {
+    const par3 = { ...blankTrack(), ...saved.par3, holes: Array(N).fill(false).map((_, i) => !!(saved.par3.holes && saved.par3.holes[i])) };
+    const trick = { ...blankTrack(), ...saved.trick, holes: Array(N).fill(false).map((_, i) => !!(saved.trick.holes && saved.trick.holes[i])) };
+    return { par3, trick, _migrated: true };
+  }
+  const par3 = blankTrack();
+  const trick = blankTrack();
+  (c.normal.card || []).forEach((s, i) => { if (s != null) par3.holes[i] = true; });
+  if ((c.normal.rounds || 0) > 0) { par3.cleared = true; par3.holes.fill(true); }
+  c.ch.forEach((h, i) => { if ((h.stars || 0) > 0 || (h.best || 0) > 0) trick.holes[i] = true; });
+  if (c.ch.filter((h) => (h.stars || 0) > 0 || (h.best || 0) > 0).length >= N) { trick.cleared = true; trick.holes.fill(true); }
+  const hc = c.hardcore || {};
+  const reached = Math.max(hc.bestCleared || 0, 0);
+  for (let i = 0; i < Math.min(N, reached); i++) trick.holes[i] = true;
+  if ((hc.clears || 0) > 0 || reached >= N) { trick.cleared = true; trick.holes.fill(true); }
+  const known = par3.cleared || trick.cleared || par3.holes.some(Boolean) || trick.holes.some(Boolean);
+  if (!known && c.ch.every((h) => h.cleared)) { par3.cleared = true; par3.holes.fill(true); }
+  return { par3, trick, _migrated: true };
+}
+
+const COURSE_ORDER = ['training', 'course2', 'course3'];
+function trackOf(mode) { return mode === 'normal' ? 'par3' : 'trick'; }
+
 let active = 'training';
-let data = { settings: { ...defSettings }, courses: { training: blankCourse(), course2: blankCourse() } };
+let data = { settings: { ...defSettings }, courses: { training: blankCourse(), course2: blankCourse(), course3: blankCourse() } };
 
 try {
   const raw = localStorage.getItem(KEY);
@@ -31,7 +58,11 @@ try {
     if (j && j.courses) {
       data = {
         settings: { ...defSettings, ...(j.settings || {}) },
-        courses: { training: mergeCourse(j.courses.training), course2: mergeCourse(j.courses.course2) },
+        courses: {
+          training: mergeCourse(j.courses.training),
+          course2: mergeCourse(j.courses.course2),
+          course3: mergeCourse(j.courses.course3),
+        },
       };
     } else if (j && Array.isArray(j.ch)) {
       // Older saves were the Training Course only.
@@ -63,14 +94,26 @@ export const Save = {
   ch: (n) => course().ch[n - 1],
   all: () => course().ch,
   save: persist,
+  track() { return trackOf(data.settings.mode || 'hard'); },
   isUnlocked(n) {
     if (data.settings.unlockAll || n === 1) return true;
-    return !!course().ch[n - 2] && course().ch[n - 2].cleared;
+    const holes = (course().tracks[this.track()] || blankTrack()).holes;
+    return !!holes[n - 2];
   },
-  isCourseUnlocked(id) {
+  /** Next course opens on a track only after the previous course is cleared on that same track. */
+  isCourseUnlocked(id, mode = data.settings.mode || 'hard') {
     if (data.settings.unlockAll || id === 'training') return true;
-    if (id === 'course2') return courseCleared('training');
-    return false;
+    const i = COURSE_ORDER.indexOf(id);
+    if (i <= 0) return false;
+    const prev = data.courses[COURSE_ORDER[i - 1]];
+    if (!prev || !prev.tracks) return false;
+    return !!prev.tracks[trackOf(mode)].cleared;
+  },
+  trackHoles(name) { const tr = course().tracks && course().tracks[name]; return tr ? tr.holes : []; },
+  trickHole(n) { return !!(course().tracks && course().tracks.trick.holes[n - 1]); },
+  trickDone() { return !!(course().tracks && course().tracks.trick.cleared); },
+  trackOpen(id) {
+    return { par3: this.isCourseUnlocked(id, 'normal'), trick: this.isCourseUnlocked(id, 'hard') };
   },
   courseCleared,
   recordMake(n, attempts) {
@@ -78,12 +121,18 @@ export const Save = {
     c.cleared = true; c.makes++; c.tries += attempts;
     if (!c.best || attempts < c.best) c.best = attempts;
     if (s > c.stars) c.stars = s;
+    const tr = course().tracks.trick;
+    tr.holes[n - 1] = true;
+    if (tr.holes.every(Boolean)) tr.cleared = true;
     persist(); return s;
   },
   /** A hole was finished (hardcore make, or a Normal score). Does not change stars. */
   markCleared(n) {
     const c = course().ch[n - 1];
     if (c) c.cleared = true;
+    const tr = course().tracks.trick;
+    tr.holes[n - 1] = true;
+    if (tr.holes.every(Boolean)) tr.cleared = true;
     persist();
   },
   recordMiss(n, near) { const c = course().ch[n - 1]; if (near) c.near++; persist(); },
@@ -103,7 +152,7 @@ export const Save = {
   },
   resetProgress() {
     const s = data.settings;
-    data = { settings: s, courses: { training: blankCourse(), course2: blankCourse() } };
+    data = { settings: s, courses: { training: blankCourse(), course2: blankCourse(), course3: blankCourse() } };
     persist();
   },
   set(k, v) { data.settings[k] = v; persist(); },
@@ -118,7 +167,7 @@ export const Save = {
     const h = course().hardcore;
     h.bestCleared = Math.max(h.bestCleared || 0, n);
     h.bestReached = Math.max(h.bestReached || 0, n);
-    if (n >= N) h.clears = (h.clears || 0) + 1;
+    if (n >= N) { h.clears = (h.clears || 0) + 1; const tr = course().tracks.trick; tr.cleared = true; tr.holes.fill(true); }
     persist();
     return h;
   },
@@ -129,11 +178,14 @@ export const Save = {
     const wasFull = c.normal.card.every((s) => s != null);
     c.normal.card[n - 1] = strokes;
     c.ch[n - 1].cleared = true;
+    c.tracks.par3.holes[n - 1] = true;
     const nowFull = c.normal.card.every((s) => s != null);
     const justFinished = nowFull && !wasFull;
     if (justFinished) {
       const total = c.normal.card.reduce((a, b) => a + b, 0);
       c.normal.rounds = (c.normal.rounds || 0) + 1;
+      const tr = c.tracks.par3;
+      tr.cleared = true;
       if (c.normal.best == null || total < c.normal.best) {
         c.normal.best = total;
         c.normal.bestCard = c.normal.card.slice();

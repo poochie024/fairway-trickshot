@@ -17,7 +17,10 @@ window.__fairwayErrors = errors;
     if (q.get('unlock') === 'all') window.__fairway.unlockAll();
     if (q.get('mode')) game.setMode(q.get('mode'));
     const course = q.get('course');
-    if (course) game.setCourse(course === '2' || course === 'course2' ? 'course2' : course);
+    if (course) {
+      const id = { 2: 'course2', course2: 'course2', 3: 'course3', course3: 'course3' }[course] || course;
+      game.setCourse(id);
+    }
     document.getElementById('loading').classList.remove('on');
     document.getElementById('title').classList.add('on'); game.screen = 'title';
     if (q.get('fps')) document.getElementById('fpsdbg').style.display = 'block';

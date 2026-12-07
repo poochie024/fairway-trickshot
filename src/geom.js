@@ -41,6 +41,21 @@ export function rampMesh(p) {
   return { positions: new Float32Array(pos), indices: new Uint32Array(idx), uvs: new Float32Array(uv) };
 }
 
+/** World xz of a gather node riding a moving part. `ride` is { name, lx, lz } in the part's local frame. */
+export function ridingPoint(motion, ride, t) {
+  if (!motion || !ride) return null;
+  if (motion.type === 'spin') {
+    const ang = (motion.phase || 0) + motion.w * t;
+    const c = Math.cos(ang), s = Math.sin(ang);
+    return { x: motion.cx + ride.lx * c + ride.lz * s, z: motion.cz - ride.lx * s + ride.lz * c };
+  }
+  if (motion.type === 'slide') {
+    const u = Math.sin((motion.phase || 0) + (2 * Math.PI * t) / motion.period);
+    return { x: motion.cx + motion.ax * u + (ride.lx || 0), z: motion.cz + motion.az * u + (ride.lz || 0) };
+  }
+  return { x: motion.cx + (ride.lx || 0), z: motion.cz + (ride.lz || 0) };
+}
+
 /** Pose of a kinematic obstacle at time t (seconds). */
 export function kinPose(k, t) {
   const m = k.motion;

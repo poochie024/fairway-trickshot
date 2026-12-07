@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { rampMesh, hfMesh, bowlHeight, kinPose } from './geom.js';
+import { rampMesh, hfMesh, bowlHeight, kinPose, ridingPoint } from './geom.js';
 import { billboardTexture } from './materials.js';
 import { BALL_R } from './consts.js';
 
@@ -162,7 +162,9 @@ export function buildView(def, M, scene, opts = {}) {
   for (const k of def.kins) {
     const g = new THREE.Group();
     for (const part of k.parts) {
-      const geo = track(bevelBoxGeo(part.sx, part.sy, part.sz, part.bevel ?? 0.05));
+      const geo = part.k === 'cyl'
+        ? track(new THREE.CylinderGeometry(part.r, part.r, part.sy || 0.16, 32))
+        : track(bevelBoxGeo(part.sx, part.sy, part.sz, part.bevel ?? 0.05));
       const mm = new THREE.Mesh(geo, M[part.mat] || M.red); mm.position.set(part.ox || 0, part.oy || 0, part.oz || 0);
       mm.rotation.order = 'YXZ'; mm.rotation.set(part.pitch || 0, part.rot || 0, part.roll || 0);
       mm.castShadow = true; mm.receiveShadow = true; g.add(mm);
@@ -180,6 +182,15 @@ export function buildView(def, M, scene, opts = {}) {
       mesh = new THREE.Mesh(track(new THREE.CylinderGeometry(d.r, d.r, d.len, 36, 1, true)), M.pipe); mesh.position.set(d.x, d.y, d.z); mesh.rotation.order = 'YXZ'; mesh.rotation.set(d.pitch || 0, d.rot || 0, 0); mesh.rotateX(Math.PI / 2);
     }
     if (mesh) { mesh.castShadow = d.shadow !== false; mesh.receiveShadow = true; root.add(mesh); }
+  }
+
+  if (def.loop) {
+    const L = def.loop;
+    const ring = new THREE.Mesh(track(new THREE.TorusGeometry(L.r, 0.28, 10, 28)), M.metal);
+    ring.rotation.y = Math.PI / 2;
+    ring.position.set(L.cx, L.cy, L.cz);
+    ring.castShadow = true;
+    root.add(ring);
   }
 
   if (def.wind && def.tee) {
@@ -463,6 +474,8 @@ export function buildView(def, M, scene, opts = {}) {
       const y = floorAt(n.x, n.z);
       const prop = gatherProp(n.material);
       prop.position.set(n.x, y, n.z);
+      prop.userData.ride = n.ride || null;
+      prop.userData.baseY = y;
       gatherRoot.add(prop);
       livePins.push(prop);
     }
@@ -500,6 +513,14 @@ export function buildView(def, M, scene, opts = {}) {
     root, cup, kinMeshes, terrainH, groundY, setGather,
     update(t, dt, sim) {
       for (const f of upd) f(t, dt);
+      if (sim) for (const prop of livePins) {
+        const ride = prop.userData.ride;
+        if (!ride) continue;
+        const kin = sim.kin.find((k) => k.def.name === ride.name);
+        if (!kin) continue;
+        const p = ridingPoint(kin.def.motion, ride, sim.clock * (1 / 120));
+        if (p) { prop.position.x = p.x; prop.position.z = p.z; }
+      }
       if (sim) for (let i = 0; i < kinMeshes.length; i++) { const k = sim.kin[i]; if (!k || !k.pose) continue; const p = k.pose; kinMeshes[i].position.set(p.pos.x, p.pos.y, p.pos.z); kinMeshes[i].quaternion.set(p.quat.x, p.quat.y, p.quat.z, p.quat.w); }
     },
     dispose() {
