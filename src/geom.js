@@ -69,8 +69,10 @@ export function kinPose(k, t) {
 }
 
 /** Heightfield patch (flat with optional smooth bowls). Local space: x in [-w/2,w/2], z in [-d/2,d/2], y = height offset. */
-export function bowlHeight(bowls, x, z) {
+/** Local height of a green. `tilt` is {ax, az}: metres of rise per metre of local x / z. */
+export function bowlHeight(bowls, x, z, tilt) {
   let h = 0;
+  if (tilt) h += (tilt.ax || 0) * x + (tilt.az || 0) * z;
   for (const b of bowls) { const r = Math.hypot(x - b.cx, z - b.cz) / b.R; if (r < 1) { const q = 1 - r * r; h -= b.depth * q * q; } }
   return h;
 }
@@ -80,7 +82,7 @@ export function hfMesh(p, cell = 0.2) {
   let k = 0;
   for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
     const x = -p.w / 2 + p.w * i / nx, z = -p.d / 2 + p.d * j / nz;
-    pos[k * 3] = x; pos[k * 3 + 1] = bowlHeight(p.bowls, x, z); pos[k * 3 + 2] = z; uv[k * 2] = x; uv[k * 2 + 1] = z; k++;
+    pos[k * 3] = x; pos[k * 3 + 1] = bowlHeight(p.bowls, x, z, p.tilt); pos[k * 3 + 2] = z; uv[k * 2] = x; uv[k * 2 + 1] = z; k++;
   }
   let t = 0;
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {

@@ -94,6 +94,17 @@ export function buildView(def, M, scene, opts = {}) {
           const ar = new THREE.Mesh(track(new THREE.PlaneGeometry(p.sx * 0.6, p.sz * 0.6)), new THREE.MeshBasicMaterial({ map: M.arrowTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
           ar.rotation.x = -Math.PI / 2; ar.rotation.z = Math.atan2(-p.push[0], -p.push[1]); ar.position.set(p.x, top + 0.004, p.z); root.add(ar);
         }
+        if (p.surf === 'belt' && p.push) {
+          const ang = Math.atan2(p.push[0], p.push[1]);
+          const mat = new THREE.MeshBasicMaterial({ map: M.arrowTex, transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+          const ar = new THREE.Mesh(track(new THREE.PlaneGeometry(Math.min(p.sx, 1.4), Math.min(p.sz, 1.1))), mat);
+          ar.rotation.x = -Math.PI / 2; ar.rotation.z = -ang; ar.position.set(p.x, top + 0.02, p.z); root.add(ar);
+          upd.push((t) => { const dirx = p.push[0], dirz = p.push[1], L = Math.hypot(dirx, dirz) || 1; ar.position.x = p.x + (dirx / L) * ((t * 0.8) % 0.7); ar.position.z = p.z + (dirz / L) * ((t * 0.8) % 0.7); });
+        }
+        if (p.surf === 'bounce') {
+          const pad = new THREE.Mesh(track(new THREE.CircleGeometry(Math.min(p.sx, p.sz) * 0.28, 20)), new THREE.MeshBasicMaterial({ color: 0xfff6c2, transparent: true, opacity: 0.85, depthWrite: false }));
+          pad.rotation.x = -Math.PI / 2; pad.position.set(p.x, top + 0.02, p.z); root.add(pad);
+        }
       }
     } else if (p.k === 'hf') {
       const m = hfMesh(p); const g = track(new THREE.BufferGeometry());
@@ -152,7 +163,8 @@ export function buildView(def, M, scene, opts = {}) {
     const g = new THREE.Group();
     for (const part of k.parts) {
       const geo = track(bevelBoxGeo(part.sx, part.sy, part.sz, part.bevel ?? 0.05));
-      const mm = new THREE.Mesh(geo, M[part.mat] || M.red); mm.position.set(part.ox || 0, part.oy || 0, part.oz || 0); mm.rotation.y = part.rot || 0; mm.rotation.z = part.roll || 0;
+      const mm = new THREE.Mesh(geo, M[part.mat] || M.red); mm.position.set(part.ox || 0, part.oy || 0, part.oz || 0);
+      mm.rotation.order = 'YXZ'; mm.rotation.set(part.pitch || 0, part.rot || 0, part.roll || 0);
       mm.castShadow = true; mm.receiveShadow = true; g.add(mm);
     }
     if (k.hub) { const hub = new THREE.Mesh(track(new THREE.CylinderGeometry(k.hub.r, k.hub.r, k.hub.len, 24)), M.metal); hub.rotation.x = Math.PI / 2; hub.position.z = k.hub.z || 0; hub.castShadow = true; g.add(hub); }
@@ -168,6 +180,23 @@ export function buildView(def, M, scene, opts = {}) {
       mesh = new THREE.Mesh(track(new THREE.CylinderGeometry(d.r, d.r, d.len, 36, 1, true)), M.pipe); mesh.position.set(d.x, d.y, d.z); mesh.rotation.order = 'YXZ'; mesh.rotation.set(d.pitch || 0, d.rot || 0, 0); mesh.rotateX(Math.PI / 2);
     }
     if (mesh) { mesh.castShadow = d.shadow !== false; mesh.receiveShadow = true; root.add(mesh); }
+  }
+
+  if (def.wind && def.tee) {
+    const w = def.wind;
+    const yaw = def.camYaw || 0;
+    const wx = def.tee.x + Math.cos(yaw) * 3.3, wz = def.tee.z + Math.sin(yaw) * 3.3;
+    const sock = new THREE.Group();
+    const pole = new THREE.Mesh(track(new THREE.CylinderGeometry(0.06, 0.08, 2.4, 10)), M.wood);
+    pole.position.y = 1.2; pole.castShadow = true; sock.add(pole);
+    const cap = new THREE.Mesh(track(new THREE.SphereGeometry(0.1, 10, 8)), M.red); cap.position.y = 2.45; sock.add(cap);
+    const cloth = new THREE.Mesh(track(new THREE.ConeGeometry(0.28, 1.15, 12)), M.red);
+    cloth.rotation.order = 'YXZ'; cloth.rotation.z = Math.PI / 2; cloth.position.set(0.7, 2.15, 0); cloth.castShadow = true; sock.add(cloth);
+    sock.position.set(wx, (def.tee.y || 0), wz);
+    const baseYaw = Math.atan2(-w.z, w.x);
+    sock.rotation.y = baseYaw;
+    root.add(sock);
+    upd.push((t) => { sock.rotation.y = baseYaw + Math.sin(t * 2.4) * 0.08; cloth.rotation.z = Math.PI / 2 + Math.sin(t * 5.5) * 0.15; });
   }
 
   // water surfaces
@@ -193,7 +222,7 @@ export function buildView(def, M, scene, opts = {}) {
       if (p.k === 'box') {
         if (Math.abs(lx) <= p.sx / 2 + 1e-4 && Math.abs(lz) <= p.sz / 2 + 1e-4) top = p.y + p.sy / 2;
       } else if (p.k === 'hf') {
-        if (Math.abs(lx) <= p.w / 2 + 1e-4 && Math.abs(lz) <= p.d / 2 + 1e-4) top = p.y + bowlHeight(p.bowls, lx, lz);
+        if (Math.abs(lx) <= p.w / 2 + 1e-4 && Math.abs(lz) <= p.d / 2 + 1e-4) top = p.y + bowlHeight(p.bowls, lx, lz, p.tilt);
       }
       if (top != null && top > y) y = top;
     }
@@ -210,11 +239,11 @@ export function buildView(def, M, scene, opts = {}) {
     const hfp = !cupBuried && (def.pieces.find(q => q.k === 'hf' && q.bowls.length && Math.abs(q.x + q.bowls[0].cx - def.cup.x) < 1.5 && Math.abs(q.z + q.bowls[0].cz - def.cup.z) < 1.5) || def.pieces.find(q => q.k === 'hf' && q.bowls.length));
     if (hfp) {
       const pa = ringGeo.attributes.position, c = Math.cos(hfp.rot || 0), s = Math.sin(hfp.rot || 0);
-      const base = bowlHeight(hfp.bowls, (def.cup.x - hfp.x) * c - (def.cup.z - hfp.z) * s, (def.cup.x - hfp.x) * s + (def.cup.z - hfp.z) * c);
+      const base = bowlHeight(hfp.bowls, (def.cup.x - hfp.x) * c - (def.cup.z - hfp.z) * s, (def.cup.x - hfp.x) * s + (def.cup.z - hfp.z) * c, hfp.tilt);
       for (let i = 0; i < pa.count; i++) {
         const wx = def.cup.x + pa.getX(i), wz = def.cup.z + pa.getZ(i);
         const lx = (wx - hfp.x) * c - (wz - hfp.z) * s, lz = (wx - hfp.x) * s + (wz - hfp.z) * c;
-        if (Math.abs(lx) < hfp.w / 2 + 1 && Math.abs(lz) < hfp.d / 2 + 1) pa.setY(i, bowlHeight(hfp.bowls, lx, lz) - base);
+        if (Math.abs(lx) < hfp.w / 2 + 1 && Math.abs(lz) < hfp.d / 2 + 1) pa.setY(i, bowlHeight(hfp.bowls, lx, lz, hfp.tilt) - base);
       }
     }
   }
@@ -366,6 +395,50 @@ export function buildView(def, M, scene, opts = {}) {
     // face the course centre
     g.rotation.y = Math.atan2(cx - bx, cz - bz);
     root.add(g);
+  }
+
+  if (def.showNodes && def.nodes && def.nodes.length) {
+    const zoneColor = { rough: 0x7dce4a, bunker: 0xe2c15a, water_edge: 0x3ec6e0, rock: 0xd07a45, fringe: 0xf4efe2 };
+    const pins = [];
+    const floorAt = (x, z) => {
+      let y = -Infinity;
+      for (const p of def.pieces) {
+        if (p.role !== 'floor' || p.hidden) continue;
+        const c = Math.cos(p.rot || 0), s = Math.sin(p.rot || 0);
+        const dx = x - p.x, dz = z - p.z;
+        const lx = dx * c - dz * s, lz = dx * s + dz * c;
+        let top = null;
+        if (p.k === 'box' && Math.abs(lx) <= p.sx / 2 && Math.abs(lz) <= p.sz / 2) top = p.y + p.sy / 2;
+        else if (p.k === 'hf' && Math.abs(lx) <= p.w / 2 && Math.abs(lz) <= p.d / 2) top = p.y + bowlHeight(p.bowls, lx, lz, p.tilt);
+        else if (p.k === 'ramp') {
+          const len = p.prof[p.prof.length - 1][0];
+          if (Math.abs(lx) <= p.w / 2 && lz <= 0.15 && lz >= -len - 0.15) {
+            let h = p.prof[0][1];
+            for (let i = 1; i < p.prof.length; i++) { if (-lz >= p.prof[i - 1][0]) h = p.prof[i][1]; }
+            top = p.y + h;
+          }
+        }
+        if (top != null && top > y) y = top;
+      }
+      return Number.isFinite(y) ? y : (def.tee.y || 0);
+    };
+    for (const n of def.nodes) {
+      const y = floorAt(n.x, n.z);
+      const col = zoneColor[n.zone] || 0xffffff;
+      const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.45, roughness: 0.4 });
+      const pin = new THREE.Group();
+      const pole = new THREE.Mesh(track(new THREE.CylinderGeometry(0.045, 0.045, 0.7, 8)), mat);
+      pole.position.y = 0.35;
+      const head = new THREE.Mesh(track(new THREE.SphereGeometry(0.16, 12, 10)), mat);
+      head.position.y = 0.78;
+      const ring = new THREE.Mesh(track(new THREE.RingGeometry(0.22, 0.32, 18)), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }));
+      ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04;
+      pin.add(pole, head, ring);
+      pin.position.set(n.x, y, n.z);
+      root.add(pin);
+      pins.push({ pin, y });
+    }
+    upd.push((t) => { for (const p of pins) p.pin.position.y = p.y + Math.sin(t * 3 + p.pin.position.x) * 0.06; });
   }
 
   upd.push((t) => { for (const w of waterMeshes) { M.waterNormal.offset.set(t * 0.03, t * 0.021); M.waterNormal2.offset.set(-t * 0.021, t * 0.034); } if (M._riverTex) for (const r of M._riverTex) r.tex.offset.set(0, 0); });

@@ -26,7 +26,36 @@ export class Builder {
   hf(cx, cz, w, d, top, o = {}) {
     const [x, z] = this.pt(cx, cz);
     const bowls = (o.bowls || []).map(b => ({ cx: b.cx - cx, cz: b.cz - cz, R: b.R, depth: b.depth }));
-    return this.add({ k: 'hf', x, y: top, z, w, d, bowls, rot: this.T.th, mat: o.mat || 'turf', surf: o.surf || 'turf', rest: 0.2, role: 'floor', groundSkirt: true });
+    return this.add({ k: 'hf', x, y: top, z, w, d, bowls, tilt: o.tilt || null, rot: this.T.th, mat: o.mat || 'turf', surf: o.surf || 'turf', rest: 0.2, role: 'floor', groundSkirt: true });
+  }
+  /**
+   * Bounce pad. `kick` is a world-ish launch in LOCAL axes: x,z horizontal base velocity, y upward.
+   * A harder incoming shot adds `carry` of its speed along the launch and `yup` of it upward.
+   */
+  pad(cx, cz, w, d, top, kick, o = {}) {
+    const [kx, kz] = this._vec([kick.x || 0, kick.z || 0]);
+    const p = this.slab(cx, cz, w, d, top, { surf: 'bounce', mat: o.mat || 'boost', overlay: true });
+    p.kick = { x: kx, z: kz, y: kick.y || 0, carry: kick.carry ?? 0.4, yup: kick.yup ?? 0.1 };
+    return p;
+  }
+  /** Conveyor. push x,z is the belt velocity in local metres/second (not an acceleration). */
+  belt(cx, cz, w, d, top, vx, vz, o = {}) {
+    const [px, pz] = this._vec([vx, vz]);
+    const p = this.slab(cx, cz, w, d, top, { surf: 'belt', mat: 'belt', overlay: true });
+    p.push = [px, pz];
+    p.beltGain = o.gain ?? 7;
+    return p;
+  }
+  /**
+   * Ferry: a kinematic deck the ball can ride. (cx,cz) is the local centre, `cy` is the deck centre height.
+   * It shuttles along local (ax, az) with a sine period. `pitch` tips the deck (negative lowers local -Z).
+   */
+  platform(name, cx, cy, cz, w, d, ax, ay, az, period, o = {}) {
+    const thick = o.thick ?? 0.24;
+    const parts = [{ sx: w, sy: thick, sz: d, oy: 0, mat: o.mat || 'wood', bevel: 0.05, pitch: o.pitch || 0, rest: 0, fric: 0.15 }];
+    const k = this.slider(name, parts, cx, cy, cz, ax, ay, az, period, o.phase || 0);
+    k.ride = true;
+    return k;
   }
   /** Rail between two local points. base = y of floor it stands on. */
   wall(x0, z0, x1, z1, base, o = {}) {
@@ -122,6 +151,15 @@ export class Builder {
     return this.kin({ name, parts, motion: { type: 'spin', cx: wx, cy, cz: wz, axis: 'y', w, phase, baseYaw: this.T.th } });
   }
   kin(k) { k.parts.forEach(p => p.rot = p.rot || 0); this.def.kins.push(k); return k; }
+  /** Candidate gathering spots. Local x,z. Not colliders — data for a later feature. */
+  spots(list) {
+    if (!this.def.nodes) this.def.nodes = [];
+    for (const s of list) {
+      const [x, z] = this.pt(s.x, s.z);
+      this.def.nodes.push({ x: +x.toFixed(3), z: +z.toFixed(3), zone: s.zone });
+    }
+    return this;
+  }
   tee(x, y, z, camYaw) { const [wx, wz] = this.pt(x, z); this.def.tee = { x: wx, y, z: wz }; this.def.camYaw = camYaw ?? -this.T.th; }
   cup(x, y, z) { const [wx, wz] = this.pt(x, z); this.def.cup = { x: wx, y, z: wz }; }
   done(meta) { Object.assign(this.def, meta); return this.def; }

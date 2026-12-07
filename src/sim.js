@@ -28,6 +28,7 @@ export class Sim {
     this.state = 'aim';  // aim | rolling | done
     this.outcome = null; this.reason = null; this.shotTicks = 0; this.restCount = 0;
     this.lastHit = null; this.bounces = [];
+    this.shotOrigin = null; this.padLatch = false; this.rideId = null; this.stick = null; this.relSp = 0;
     this._syncKin(this.clock);
     this.prevV = { x: 0, y: 0, z: 0 };
   }
@@ -87,8 +88,10 @@ export class Sim {
       if (part.deco) continue;
       const d = R.ColliderDesc.cuboid(part.sx / 2, part.sy / 2, part.sz / 2)
         .setTranslation(part.ox || 0, part.oy || 0, part.oz || 0)
-        .setRotation(yawPitchQuat(part.rot || 0, 0, part.roll || 0))
-        .setFriction(0.05).setRestitution(0.6).setFrictionCombineRule(R.CoefficientCombineRule.Min);
+        .setRotation(yawPitchQuat(part.rot || 0, part.pitch || 0, part.roll || 0))
+        .setFriction(part.fric ?? 0.05).setRestitution(k.ride ? 0 : (part.rest ?? 0.6))
+        .setFrictionCombineRule(R.CoefficientCombineRule.Min);
+      if (k.ride) d.setRestitutionCombineRule(R.CoefficientCombineRule.Min);
       const c = w.createCollider(d, body);
       this.surfByHandle.set(c.handle, { kin: true, k });
     }
@@ -113,6 +116,7 @@ export class Sim {
     if (this.state === 'rolling') this._ballForces();
     this.world.step();
     if (this.state === 'rolling') this._afterStep();
+    else if (this.stick) this._carryStick();
   }
 
   ballPos() { return this.state === 'done' && this.finalPos ? this.finalPos : this.ballBody.translation(); }
@@ -133,17 +137,35 @@ export class Sim {
     this.grounded = !!g;
     this.surf = g && g.piece ? g.piece : null;
     if (g && this.overlays.length) {
+      let hit = null;
       for (const o of this.overlays) {
         const dx = pos.x - o.x, dz = pos.z - o.z, c = Math.cos(o.rot || 0), sn = Math.sin(o.rot || 0);
         const lx = dx * c - dz * sn, lz = dx * sn + dz * c;
-        if (Math.abs(lx) <= o.sx / 2 && Math.abs(lz) <= o.sz / 2 && Math.abs(pos.y - BALL_R - (o.y + o.sy / 2)) < 0.25) { this.surf = o; break; }
+        if (Math.abs(lx) <= o.sx / 2 && Math.abs(lz) <= o.sz / 2 && Math.abs(pos.y - BALL_R - (o.y + o.sy / 2)) < 0.25) hit = o;
       }
+      if (hit) this.surf = hit;   // later overlays win, so a pad painted on sand stays a pad
     }
-    if (g) {
+    const wind = this.def.wind;
+    let nv = { x: v.x, y: v.y, z: v.z };
+    if (wind) { nv.x += wind.x * DT; nv.z += wind.z * DT; }
+    const ride = g && this.surf && this.surf.kin && this.surf.k && this.surf.k.ride ? this.surf.k : null;
+    this.rideId = ride;
+    if (g && ride) {
+      const plat = this._platVel(ride);
+      let rx = nv.x - plat.x, rz = nv.z - plat.z;
+      const sp = Math.hypot(rx, rz);
+      const s = SURF.turf;
+      if (sp > 1e-6) {
+        const dec = (s.a0 + s.a1 * sp) * DT;
+        const f = Math.max(0, sp - dec) / sp;
+        rx *= f; rz *= f;
+      }
+      nv.x = rx + plat.x; nv.z = rz + plat.z;
+      this.relSp = Math.hypot(rx, rz);
+      b.setLinvel(nv, true);
+    } else if (g) {
       const p = this.surf || {};
       const s = SURF[p.surf || 'turf'] || SURF.turf;
-      let nv = { x: v.x, y: v.y, z: v.z };
-      const sp = Math.hypot(v.x, v.z);
       if (p.surf === 'boost' || p.surf === 'current') {
         const a = p.push || [0, 0];
         nv.x += a[0] * DT; nv.z += a[1] * DT;
@@ -154,6 +176,29 @@ export class Sim {
         const f = Math.max(0, sp2 - dec) / sp2;
         nv.x *= f; nv.z *= f;
       }
+      if (p.surf === 'belt' && p.push) {
+        const tx = p.push[0], tz = p.push[1];
+        const bsp = Math.hypot(tx, tz) || 1;
+        const dx = tx / bsp, dz = tz / bsp;
+        const along = nv.x * dx + nv.z * dz;
+        const k = Math.min(1, (p.beltGain ?? 7) * DT);
+        const na = along + (bsp - along) * k;
+        nv.x += (na - along) * dx; nv.z += (na - along) * dz;
+      }
+      if (p.surf === 'bounce') {
+        if (!this.padLatch && p.kick) {
+          this.padLatch = true;
+          const k = p.kick;
+          const sp = Math.hypot(nv.x, nv.z);
+          const base = Math.hypot(k.x, k.z) || 1;
+          const launch = base + sp * (k.carry ?? 0.4);
+          nv.x = k.x / base * launch;
+          nv.z = k.z / base * launch;
+          nv.y = (k.y || 0) + sp * (k.yup ?? 0.1);
+        }
+      } else this.padLatch = false;
+      b.setLinvel(nv, true);
+    } else if (wind) {
       b.setLinvel(nv, true);
     }
     // soft well toward the cup so a slow ball "lips in"
@@ -196,9 +241,17 @@ export class Sim {
         if (p && p.kin) this.lastHit = p.k.name || 'obstacle';
       });
     }
-    // rest
-    if (sp < REST_V && this.grounded) { if (++this.restCount >= REST_TICKS) return this._finish('miss-rest', 'rest'); }
-    else this.restCount = 0;
+    // Rest uses speed relative to a ferry, so a ball can sit on the deck and ride.
+    const restSp = this.rideId ? (this.relSp ?? sp) : sp;
+    if (restSp < REST_V && this.grounded) {
+      if (++this.restCount >= REST_TICKS) {
+        if (this.rideId) {
+          const pose = kinPose(this.rideId, this.clock * DT);
+          this.stick = { k: this.rideId, dx: pos.x - pose.pos.x, dy: pos.y - pose.pos.y, dz: pos.z - pose.pos.z };
+        } else this.stick = null;
+        return this._finish('miss-rest', 'rest');
+      }
+    } else this.restCount = 0;
     if (this.shotTicks > MAX_TICKS) return this._finish('miss-rest', 'timeout');
   }
 
@@ -206,13 +259,44 @@ export class Sim {
     this.state = 'done'; this.outcome = outcome; this.reason = reason;
     const t = this.ballBody.translation(), v = this.ballBody.linvel();
     this.finalPos = { x: t.x, y: t.y, z: t.z }; this.finalVel = { x: v.x, y: v.y, z: v.z };
+    if (reason === 'rest') this.shotOrigin = { x: t.x, y: t.y - BALL_R, z: t.z };
     this.ballBody.setEnabled(false);
   }
   setClock(t) { this.clock = t; this._syncKin(t, true); }
 
+  /** Where the next stroke is struck from. Defaults to the tee. */
+  origin() { return this.shotOrigin || this.def.tee; }
+  /** Park the ball for another stroke without rebuilding the world (the obstacle clock stays). */
+  place(x, y, z) {
+    const b = this.ballBody;
+    b.setTranslation({ x, y: y + BALL_R + 0.002, z }, true);
+    b.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    b.setEnabled(false);
+    this.shotOrigin = { x, y, z };
+    this.state = 'aim'; this.outcome = null; this.reason = null;
+    this.padLatch = false; this.rideId = null; this.restCount = 0; this.stick = null;
+  }
+  /** Step the obstacle clock while the ball waits (aiming). A ferry lie keeps moving. */
+  wait(ticks) {
+    if (this.state === 'done') this.state = 'aim';
+    for (let i = 0; i < ticks; i++) this.step();
+  }
+  _carryStick() {
+    const pose = kinPose(this.stick.k, this.clock * DT);
+    const p = { x: pose.pos.x + this.stick.dx, y: pose.pos.y + this.stick.dy, z: pose.pos.z + this.stick.dz };
+    this.finalPos = p;
+    this.ballBody.setTranslation(p, true);
+    this.shotOrigin = { x: p.x, y: p.y - BALL_R, z: p.z };
+  }
+  _platVel(k) {
+    const t1 = this.clock * DT, t0 = (this.clock - 1) * DT;
+    const a = kinPose(k, t1).pos, b = kinPose(k, t0).pos;
+    return { x: (a.x - b.x) / DT, y: (a.y - b.y) / DT, z: (a.z - b.z) / DT };
+  }
+
   /** Launch the one shot. yaw 0 = toward -Z, positive = toward +X. */
-  shoot(yaw, power) {
-    const t = this.def.tee;
+  shoot(yaw, power, origin) {
+    const t = origin || this.shotOrigin || this.def.tee;
     const b = this.ballBody;
     b.setEnabled(true);
     b.setTranslation({ x: t.x, y: t.y + BALL_R + 0.002, z: t.z }, true);
@@ -220,7 +304,8 @@ export class Sim {
     const d = headingDir(yaw);
     b.setLinvel({ x: d[0] * sp, y: 0, z: d[1] * sp }, true);
     this.state = 'rolling'; this.shotTicks = 0; this.restCount = 0; this.prevV = { x: d[0] * sp, y: 0, z: d[1] * sp };
-    this.bounces = []; this.lastHit = null;
+    this.bounces = []; this.lastHit = null; this.padLatch = false; this.rideId = null; this.stick = null;
+    this.shotOrigin = { x: t.x, y: t.y, z: t.z };
   }
 
   /** Headless: run to completion. Returns outcome + final position and path. */

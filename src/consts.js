@@ -15,4 +15,6 @@ export const SURF = {
   ice: { a0: 0.06, a1: 0.0 },
   boost: { a0: 1.2, a1: 0.09 },
   current: { a0: 1.2, a1: 0.09 },
+  belt: { a0: 1.2, a1: 0.09 },
+  bounce: { a0: 1.2, a1: 0.09 },
 };

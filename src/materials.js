@@ -101,6 +101,7 @@ export async function loadMaterials(renderer, onProgress = () => {}) {
   M.trunk = new THREE.MeshStandardMaterial({ ...wood, color: 0x9a6a46, roughness: 0.9 });
   M.bumpY = new THREE.MeshStandardMaterial({ color: 0xffcf3a, roughness: 0.5 });
   M.boost = new THREE.MeshStandardMaterial({ color: 0xffe14a, emissive: 0xff9a00, emissiveIntensity: 0.6, roughness: 0.4 });
+  M.belt = new THREE.MeshStandardMaterial({ color: 0xf0b429, emissive: 0xc47a12, emissiveIntensity: 0.35, roughness: 0.45, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 
   // water: animated normal ripples (offset scrolled in update)
   const wn = canvasTex(256, 256, (g, w, h) => {

@@ -15,6 +15,13 @@ function hole1() {
   b.bump(0, -7.5, 2.8, 0);
   b.tee(0, 0, 0);
   b.cup(0, -0.2, -15.5);
+  b.spots([
+    { x: -1.0, z: -5.0, zone: 'fringe' },
+    { x: 1.0, z: -9.2, zone: 'rough' },
+    { x: 0.95, z: -13.4, zone: 'fringe' },
+    { x: -0.9, z: -14.6, zone: 'rough' },
+    { x: -0.85, z: -17.3, zone: 'rock' },
+  ]);
   return b.done({
     title: 'The Warm-Up', pete: "Easy one, kid. Roll it straight, hop the bump, drop it in.",
     quipMake: "That's how you start a Tuesday.", ringRadii: [0.55, 1.0, 1.3], path: [[0, -7.5]],
@@ -45,6 +52,13 @@ function hole2() {
   b.bumpyWall(0.0, -12.4, W + 0.1, -13.7, 0, { side: 1, t: 0.34 });
   b.tee(0.9, 0, 0);
   b.cup(11.9, -0.12, -12.7);
+  b.spots([
+    { x: 0.85, z: -4.5, zone: 'fringe' },
+    { x: -0.75, z: -10.0, zone: 'rough' },
+    { x: 3.2, z: -13.55, zone: 'rock' },
+    { x: 8.4, z: -11.75, zone: 'fringe' },
+    { x: 13.6, z: -14.3, zone: 'rough' },
+  ]);
   return b.done({
     capR: 0.31, capV: 4.6, wellR: 0.8, title: 'Dogleg Dave', pete: "Dave built this one himself. No straight line to the cup — bank it off the corner, and stay off the bumpy bit!",
     quipMake: "Dave would be proud. Dave is also asleep.", ringRadii: [0.7, 1.4, 2.2],
@@ -63,6 +77,13 @@ function hole3() {
   b.rails(-2.6, -11.1, 2.6, -26, 0, { skip: 'b' });
   b.tee(0, 0, 0);
   b.cup(0.5, -0.14, -20);
+  b.spots([
+    { x: -0.95, z: -6.2, zone: 'fringe' },
+    { x: 0.9, z: -8.4, zone: 'rock' },
+    { x: 1.9, z: -17.5, zone: 'rough' },
+    { x: -1.8, z: -21.5, zone: 'fringe' },
+    { x: 0.85, z: -24.2, zone: 'rock' },
+  ]);
   return b.done({
     title: "Pete's Windmill", pete: "Thread the tunnel while the sails swing past. Time it right — or the windmill will time you.",
     quipMake: "Nobody threads it like Pete. Except you, apparently.", ringRadii: [0.8, 1.6, 2.4],
@@ -85,6 +106,13 @@ function hole4() {
   b.water(-14, -34, 14, -11.5, -1.2);
   b.tee(0, 0, 0);
   b.cup(0, landTop - 0.22, -21.4);
+  b.spots([
+    { x: 0.9, z: -4.2, zone: 'fringe' },
+    { x: -0.8, z: -7.2, zone: 'rough' },
+    { x: 1.15, z: -16.9, zone: 'bunker' },
+    { x: 1.55, z: -16.0, zone: 'water_edge' },
+    { x: -1.45, z: -23.2, zone: 'rock' },
+  ]);
   return b.done({
     title: 'The Ramp Jump', pete: "Big ramp. Bigger gap. Water's cold this time of year — don't come up short, and don't go long!",
     quipMake: "You flew! Pete's insurance guy is crying.", ringRadii: [0.7, 1.4, 2.0], killY: -4,
@@ -104,6 +132,13 @@ function hole5() {
   b.bump(0, -7.7, 8.4, 0); b.bump(0, -17.4, 8.4, 0);
   b.tee(-2.8, 0, 0);
   b.cup(-0.4, -0.12, -12.8);
+  b.spots([
+    { x: 1.6, z: -4.8, zone: 'bunker' },
+    { x: 3.15, z: -8.4, zone: 'rock' },
+    { x: -3.15, z: -8.0, zone: 'fringe' },
+    { x: 2.7, z: -13.6, zone: 'rough' },
+    { x: -2.9, z: -16.4, zone: 'fringe' },
+  ]);
   return b.done({
     capR: 0.31, capV: 4.6, wellR: 0.8, title: 'Sandy Gulch', pete: "Sand eats speed, kid. Cup's hiding behind that wall — you'll need a double bank to get at it.",
     quipMake: "Double bank! Pete's pleased. Pete's also very sandy.", ringRadii: [0.7, 1.4, 2.0],
@@ -122,6 +157,13 @@ function hole6() {
   b.prism([[-3.7, -7], [-3.7, -9], [-2.4, -8]], 0, { mat: 'rubber' });
   b.tee(0.0, 0, 0);
   b.cup(-2.5, -0.1, -15.2);
+  b.spots([
+    { x: 2.25, z: -8.0, zone: 'rock' },
+    { x: -2.7, z: -7.4, zone: 'fringe' },
+    { x: 2.5, z: -14.6, zone: 'rough' },
+    { x: -1.15, z: -16.7, zone: 'fringe' },
+    { x: -2.85, z: -11.4, zone: 'rock' },
+  ]);
   return b.done({
     title: 'Bumper Alley', pete: "Pinball with a putter. Ricochet your way down the alley — three bounces, one cup.",
     quipMake: "Ka-ching! Pete's pinball dreams are real.", ringRadii: [0.7, 1.4, 1.8],
@@ -140,6 +182,13 @@ function hole7() {
   b.spinner('rotating bar', [{ sx: 2.3, sy: 0.4, sz: 0.28, ox: 1.15, oy: 0.2, oz: 0, mat: 'red' }, { sx: 0.3, sy: 0.9, sz: 0.3, ox: 0, oy: 0.45, mat: 'white' }], -W, 0, -12, 1.49897);
   b.tee(0, 0, 0);
   b.cup(0, -0.12, -24);
+  b.spots([
+    { x: 0.7, z: -11.2, zone: 'rock' },
+    { x: 0.72, z: -14.2, zone: 'fringe' },
+    { x: -0.68, z: -16.2, zone: 'rough' },
+    { x: 1.35, z: -22.2, zone: 'fringe' },
+    { x: -1.35, z: -26.2, zone: 'rock' },
+  ]);
   return b.done({
     capR: 0.31, capV: 4.6, wellR: 0.8, title: 'Ice Pass', pete: "Narrow ledge, long drop, slick ice and a spinning bar. Soft hands, kid. Soft hands.",
     quipMake: "Smooth like a Zamboni. Pete approves.", ringRadii: [0.7, 1.4, 2.0], killY: -4,
@@ -168,6 +217,13 @@ function hole8() {
   b.slider('moving block', [{ sx: 1.5, sy: 0.55, sz: 0.4, mat: 'red', oy: 0 }], 0, 0.28, lo - 6.0, 0.9, 0, 0, 3.4, 0);
   b.tee(0, deckTop, 0);
   b.cup(0, -0.1, lo - 7.9);
+  b.spots([
+    { x: 1.05, z: -2.2, zone: 'fringe' },
+    { x: -1.15, z: -4.2, zone: 'rock' },
+    { x: 0.7, z: lo - 1.7, zone: 'bunker' },
+    { x: 0.85, z: lo - 4.6, zone: 'rock' },
+    { x: -0.85, z: lo - 11.5, zone: 'rough' },
+  ]);
   return b.done({
     capR: 0.31, capV: 4.6, wellR: 0.8, title: 'Pipe Dream', pete: "Down the drain pipe, kid! It drops you a whole level — then a sliding block wants a word before the cup.",
     quipMake: "Down the pipe and into the cup. Plumber's dream.", ringRadii: [0.6, 1.0, 1.25], killY: -5, groundY: -3.5,
@@ -189,6 +245,7 @@ function hole9() {
   b.wall(-W, -24.6, 0.0, -25.9, 0.35, { mat: 'white', noExt: true, t: 0.34 });    // banked corner (smooth)
   b.wall(0.0, -25.9, W + 0.1, -27.2, 0.35, { mat: 'white', noExt: true, t: 0.34 });
   b.tee(0, 0, 0);
+  b.spots([{ x: 0.9, z: -6.0, zone: 'fringe' }]);
   const top = 0.35;
   b.push(W, -26.0, -Math.PI / 2);     // leg 2 along +X (centre line z=-26.0); local -Z = world +X
   b.slab(0, -10.8, 2 * W, 21.6, top);                               // base for the whole leg (x 0 .. 21.6)
@@ -205,6 +262,12 @@ function hole9() {
   b.wall(-1.9, -25.0, 1.9, -25.0, top + 0.8, { ext: 0.2, rest: 0.1, t: 0.4 });   // soft backstop: a fast ball drops back into the cup
   b.wall(-1.9, -26.5, 1.9, -26.5, top + 0.8, { ext: 0.2 });
   b.cup(0, top + 0.7, -23.2);
+  b.spots([
+    { x: 0.5, z: -3.4, zone: 'rock' },
+    { x: 0.8, z: -7.7, zone: 'water_edge' },
+    { x: -0.85, z: -11.3, zone: 'rough' },
+    { x: 1.15, z: -24.1, zone: 'fringe' },
+  ]);
   b.pop();
   return b.done({
     capR: 0.31, capV: 4.8, wellR: 0.8, title: "Pete's Finale", pete: "Ramp, banked turn, windmill, sliding gate, river and a tiered green. You are NOT prepared!",
