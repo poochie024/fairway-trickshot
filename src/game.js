@@ -69,7 +69,10 @@ export class Game {
     onProgress(0.9, 'Building the course…');
     this.audio.setEnabled(Save.settings.sound);
     this.bindUI(); this.bindInput();
-    window.addEventListener('resize', () => this.resize()); window.addEventListener('orientationchange', () => setTimeout(() => this.resize(), 200));
+    const fit = () => this.resize();
+    window.addEventListener('resize', fit);
+    window.addEventListener('orientationchange', () => setTimeout(fit, 200));
+    if (window.visualViewport) { visualViewport.addEventListener('resize', fit); visualViewport.addEventListener('scroll', fit); }
     this.resize();
     this.loadView(1, true);   // background scene for title
     this.state = 'title';
@@ -81,12 +84,17 @@ export class Game {
 
   // ---------------------------------------------------------------- setup helpers
   resize() {
-    const w = window.innerWidth, h = window.innerHeight;
+    const vv = window.visualViewport;
+    const w = Math.max(1, Math.round(vv && vv.width ? vv.width : window.innerWidth));
+    const h = Math.max(1, Math.round(vv && vv.height ? vv.height : window.innerHeight));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h; this.camera.fov = w / h < 0.8 ? 62 : 52; this.camera.updateProjectionMatrix();
     this.fx2d.width = w * Math.min(2, this.dpr); this.fx2d.height = h * Math.min(2, this.dpr); this.fxScale = this.fx2d.width / w;
     this.fx && this.fx.setScale(h * this.dpr * 0.9);
     this.W = w; this.H = h;
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, w, h);
+    this.renderer.setScissor(0, 0, w, h);
   }
 
   makeAimObjects() {
@@ -538,6 +546,9 @@ export class Game {
     this.frames++; if (raw > 0) this.fpsAvg += ((1 / raw) - this.fpsAvg) * 0.08;
     if (this.frames % 90 === 0 && this.fpsAvg < 40 && this.dpr > 1) { this.dpr = Math.max(1, this.dpr - 0.25); this.renderer.setPixelRatio(this.dpr); this.resize(); }
     this.update(dt);
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, this.W, this.H);
+    this.renderer.setScissor(0, 0, this.W, this.H);
     this.renderer.render(this.scene, this.camera);
     this.renderPip();
     this.drawFx2d();
@@ -596,6 +607,7 @@ export class Game {
     if (this.state !== 'title' && this.state !== 'select') {
       if (this.state === 'rolling' && !Save.settings.follow) this.rig.mode = 'aim';
       this.rig.update(dt, this.state === 'aim' ? new THREE.Vector3(this.def.tee.x, this.def.tee.y + BALL_R, this.def.tee.z) : b.position, this.state === 'rolling' ? v : null, { follow: Save.settings.follow, cup: this.def.cup });
+      if (this.state === 'aim') this.guardAimFraming();
     }
     followSun(this.lights.sun, this.state === 'title' || this.state === 'select' ? new THREE.Vector3(this.def.tee.x, this.def.tee.y, this.def.tee.z - 8) : this.camera.position.clone().lerp(b.position, 0.6));
     if (this.view) this.view.update(this.tAbs, dt, sim);
@@ -603,6 +615,23 @@ export class Game {
     this.fx.update(dt);
     // fog/sky follow
     this.camera.updateMatrixWorld();
+  }
+
+  /** Pull a broken aim camera back behind the ball. Ignores a deliberate orbit that is still a sane height. */
+  guardAimFraming() {
+    const r = this.rig, t = this.def.tee, cam = this.camera;
+    const finite = [cam.position.x, cam.position.y, cam.position.z, r.dist, r.pitch, r.yaw].every(Number.isFinite);
+    const poseOk = finite && r.dist >= 2.5 && r.dist <= 11 && r.pitch >= 0.18 && r.pitch <= 1.02 && cam.position.y >= t.y + 0.9;
+    const b = this.ballScreen();
+    const fx = b.x / Math.max(1, this.W), fy = b.y / Math.max(1, this.H);
+    const framed = fx > 0.18 && fx < 0.82 && fy > 0.12 && fy < 0.92;
+    if (poseOk && framed) return;
+    const orbiting = this.ptrs && [...this.ptrs.values()].some(p => p.mode === 'orbit');
+    if (orbiting && poseOk) return;
+    r.pitchT = 0.42; r.distT = 4.6; r.pitch = 0.42; r.dist = 4.6;
+    const focus = new THREE.Vector3(t.x, t.y + BALL_R, t.z);
+    r.snapTo(focus, this.def.camYaw ?? 0);
+    r.update(0, focus, null, { follow: false, cup: this.def.cup });
   }
 
   /** Live inset of moving obstacles so a timed release can be judged by eye. The aim camera stays put. */
@@ -638,8 +667,9 @@ export class Game {
     r.setClearColor(this._clearHold, prevA);
     r.render(this.scene, this.pipCam);
     r.setScissorTest(false);
-    const buf = r.getDrawingBufferSize(this._buf || (this._buf = new THREE.Vector2()));
-    r.setViewport(0, 0, buf.x, buf.y);
+    // Logical pixels. Three multiplies by the device pixel ratio itself; passing the drawing-buffer size zooms into the lower-left of the view on a phone.
+    r.setViewport(0, 0, this.W, this.H);
+    r.setScissor(0, 0, this.W, this.H);
     r.autoClear = true;
   }
   framePipCamera() {
