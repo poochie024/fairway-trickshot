@@ -35,7 +35,13 @@ h1,h2,h3{margin:0;font-weight:900;letter-spacing:.02em}
 .btn.gold{background:linear-gradient(#ffd966,#f0a800);color:#4a2a00;text-shadow:none;box-shadow:0 5px 0 #a56d00,0 10px 18px rgba(0,0,0,.35)}
 .btn.ghost{background:rgba(20,30,25,.55);box-shadow:0 3px 0 rgba(0,0,0,.35);min-width:0;padding:12px 18px;backdrop-filter:blur(6px)}
 .btn.small{padding:8px 14px;font-size:15px;min-width:0;border-radius:12px}
-.stack{display:flex;flex-direction:column;gap:14px;align-items:center;margin-top:26px}
+.stack{display:flex;flex-direction:column;gap:12px;align-items:center;margin-top:16px}
+.modes{display:flex;gap:8px;width:min(94vw,440px)}
+.mode{flex:1;appearance:none;border:2px solid rgba(255,200,61,.75);background:rgba(20,12,6,.78);color:var(--cream);
+  border-radius:14px;padding:8px 4px 7px;font:inherit;font-weight:900;font-size:13px;letter-spacing:.04em;cursor:pointer;line-height:1.15}
+.mode small{display:block;font-weight:700;font-size:10px;letter-spacing:0;opacity:.82;margin-top:4px;line-height:1.25}
+.mode.on{background:linear-gradient(#ef5a3c,var(--red));border-color:#fff;box-shadow:0 4px 0 #8a1f18}
+.mode.soon{opacity:.5;cursor:default}
 .row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
 .panel{background:linear-gradient(rgba(40,24,12,.92),rgba(30,18,8,.94));border:3px solid var(--gold);border-radius:22px;padding:18px;
   box-shadow:0 14px 40px rgba(0,0,0,.5);max-width:min(94vw,520px);width:100%}
@@ -116,6 +122,7 @@ h1,h2,h3{margin:0;font-weight:900;letter-spacing:.02em}
 #introcard .btn{pointer-events:auto}
 #introcard .btn:disabled{opacity:.45}
 /* results */
+#runend{background:rgba(8,18,14,.84);z-index:28}
 #results{background:rgba(10,30,20,.82);backdrop-filter:blur(6px);justify-content:flex-start;overflow:auto}
 #results h2{font-size:30px;text-shadow:0 3px 0 var(--red);margin-top:6px}
 #rtitle{font-size:22px;color:var(--gold);margin:4px 0 8px;text-shadow:0 2px 0 #7b1d16;text-align:center}
@@ -153,6 +160,11 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
   <section id="title" class="screen">
     <div class="logo"><small>EXIT 42 · SINCE 1987</small>PETE'S<br>PUTT-PUTT<em>ONE-SHOT TRICK SHOTS</em></div>
     <div class="stack">
+      <div id="modepick" class="modes">
+        <button type="button" class="mode" data-mode="hard">HARD<small>One shot. Retry the hole.</small></button>
+        <button type="button" class="mode" data-mode="hardcore">HARDCORE<small>One shot. Miss ends the run.</small></button>
+        <button type="button" class="mode soon" data-mode="normal" disabled>NORMAL<small>Coming soon</small></button>
+      </div>
       <button class="btn gold" id="bPlay">▶ PLAY</button>
       <button class="btn teal" id="bSelect">CHALLENGES</button>
       <div class="row"><button class="btn ghost" id="bResultsT">★ Results</button><button class="btn ghost" id="bSettingsT">⚙ Settings</button></div>
@@ -161,7 +173,7 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
 
   <section id="select" class="screen">
     <h2>PICK A CHALLENGE</h2>
-    <div class="sub" id="selsub">One shot. Miss? Go again. Clear one to unlock the next.</div>
+    <div class="sub" id="selsub">Training course. One shot. Miss? Go again. Clear one to unlock the next.</div>
     <div id="grid"></div>
     <div class="row" style="margin-top:16px">
       <button class="btn ghost" id="bSelBack">◀ Title</button>
@@ -196,6 +208,19 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
 
   <section id="intro" class="screen pass" style="justify-content:flex-end">
     <div id="introcard"><div class="nm" id="iName"></div><div class="pt" id="iPete"></div><button type="button" class="btn gold" id="bIntroOk">OK</button><div class="tap" id="iTap"></div></div>
+  </section>
+
+  <section id="runend" class="screen">
+    <div class="panel" style="text-align:center">
+      <h2 id="runTitle" style="font-size:clamp(32px,9vw,52px);text-shadow:0 3px 0 var(--red)">RUN OVER</h2>
+      <p id="runLead" style="font-size:22px;font-weight:900;margin:10px 0 4px">Back to hole 1</p>
+      <p id="runFar" style="font-size:16px;font-weight:800;margin:4px 0"></p>
+      <p id="runBest" style="font-size:16px;font-weight:800;color:var(--gold);margin:4px 0 14px"></p>
+      <div class="stack" style="margin-top:8px">
+        <button class="btn gold" id="bRunAgain" type="button">RESTART RUN</button>
+        <button class="btn ghost" id="bRunTitle" type="button">Title</button>
+      </div>
+    </div>
   </section>
 
   <section id="results" class="screen">

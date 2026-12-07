@@ -9,6 +9,7 @@ import { Particles } from './fx.js';
 import { CamRig, angDiff } from './camrig.js';
 import { Audio } from './audio.js';
 import { Save, starsFor } from './save.js';
+import { modeById } from './modes.js';
 import { SOL } from './solutions.js';
 import { headingDir } from './geom.js';
 
@@ -35,6 +36,7 @@ export class Game {
     this.aim = { active: false, yaw: 0, power: 0 };
     this.fpsAvg = 60; this.frames = 0; this.pendingShot = null; this.shotWaiters = [];
     this.menuReturn = 'title'; this.introT = 0; this.titleOrbit = 0; this.missTimer = 0; this.makeT = 0;
+    this.mode = modeById(Save.settings.mode); this.rulesKind = 'challenge'; this.run = { active: false, shots: 0 };
     this.ballPrev = new THREE.Vector3(); this.ballCur = new THREE.Vector3(); this.ballVel = { x: 0, y: 0, z: 0 };
     this.timeouts = [];
   }
@@ -162,12 +164,21 @@ export class Game {
     this.trail.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pts), 3));
   }
 
-  async startHole(n, { intro = true } = {}) {
+  isRun() { return this.rulesKind === 'run'; }
+  setMode(id) { this.mode = modeById(id); Save.set('mode', this.mode.id); this.paintModes(); }
+  paintModes() {
+    const id = this.mode && this.mode.id;
+    document.querySelectorAll('#modepick .mode').forEach(btn => btn.classList.toggle('on', btn.dataset.mode === id));
+  }
+  async startHole(n, { intro = true, kind = null } = {}) {
+    if (kind) this.rulesKind = kind;
+    if (this.isRun()) Save.hardcoreReach(n);
     this.audio.init();
     this.hole = n; this.attempts = 0;
     this.loadView(n);
     this.showScreen('hud'); this.updateHud();
     this.hideBanner(); $('makepanel').classList.remove('on'); $('retrybtn').style.display = 'none';
+    const runend = $('runend'); if (runend) runend.classList.remove('on');
     this.timeScale = 1;
     if (intro && Save.settings.intros) this.beginIntro(); else this.setState('aim');
   }
@@ -242,6 +253,7 @@ export class Game {
     this.audio.init();
     if (opts.t !== undefined) this.sim.setClock(opts.t);
     this.attempts++;
+    if (this.isRun()) this.run.shots++;
     this.lastShot = { yaw, power }; this.curPath = [];
     this.sim.shoot(yaw, power);
     this.setState('rolling');
@@ -276,7 +288,7 @@ export class Game {
     const sim = this.sim; const outcome = sim.outcome;
     this.curPath.push([this.ballCur.x, this.ballCur.y, this.ballCur.z]);
     this.lastPath = this.curPath.slice();
-    $('retrybtn').style.display = outcome === 'make' ? 'none' : 'inline-block';
+    $('retrybtn').style.display = outcome === 'make' || this.isRun() ? 'none' : 'inline-block';
     if (outcome === 'make') this.onMake(); else this.onMiss();
     const w = this.shotWaiters; this.shotWaiters = []; w.forEach(f => f(outcome));
   }
@@ -284,19 +296,31 @@ export class Game {
   onMake() {
     this.setState('make'); this.makeT = 0;
     const def = this.def, c = def.cup;
-    const stars = Save.recordMake(this.hole, this.attempts);
+    const run = this.isRun();
+    const stars = run ? 0 : Save.recordMake(this.hole, this.attempts);
+    if (run) Save.hardcoreClear(this.hole);
     this.lastStars = stars; this.sunk = true;
     this.ballCur.set(c.x, c.y + BALL_R, c.z);
     this.timeScale = 0.4; this.later(900, () => { if (this.state === 'make') this.timeScale = 1; });
     this.view.cup.celebrate(); this.fx.confetti(c.x, c.y + 0.6, c.z, 190); this.fx.sparkle(c.x, c.y + 0.3, c.z, 50);
     this.audio.clunk(); this.audio.jingle(); if (Save.settings.haptics && navigator.vibrate) navigator.vibrate([20, 40, 30, 40, 60]);
     this.rig.mode = 'celebrate'; { const cp = this.curPath, q = cp[Math.max(0, cp.length - 8)] || [c.x, 0, c.z + 1]; let dx = q[0] - c.x, dz = q[2] - c.z; if (Math.hypot(dx, dz) < 0.3) { dx = 0; dz = 1; } this.rig.orbitBase = Math.atan2(dx, dz); this.rig.look.set(c.x, c.y + 0.6, c.z); } this.rig.orbitA = 0; this.rig.cut = true;
-    this.showMakeBanner(stars); this.updateHud();
-    this.later(1500, () => { if (this.state === 'make') { $('makepanel').classList.add('on'); $('bNext').textContent = this.hole >= HOLE_COUNT ? 'SEE RESULTS ★' : 'NEXT CHALLENGE ▶'; } });
+    if (run && this.hole >= HOLE_COUNT) { this.showRunMakeBanner(); this.later(1200, () => { if (this.state === 'make') this.showRunEnd(true); }); }
+    else if (run) this.showRunMakeBanner();
+    else this.showMakeBanner(stars);
+    this.updateHud();
+    this.later(1500, () => {
+      if (this.state !== 'make' || (run && this.hole >= HOLE_COUNT)) return;
+      $('makepanel').classList.add('on');
+      $('bNext').textContent = this.hole >= HOLE_COUNT ? 'SEE RESULTS ★' : (run ? 'NEXT HOLE ▶' : 'NEXT CHALLENGE ▶');
+      $('bReplay').style.display = run ? 'none' : '';
+      $('bToSel').textContent = run ? 'End run' : 'Challenges';
+    });
     this.later(1100, () => this.fx.confetti(c.x, c.y + 1.2, c.z, 80));
   }
 
   onMiss() {
+    if (this.isRun()) return this.onRunFail();
     const sim = this.sim, def = this.def; this.setState('miss');
     const p = this.ballCur; const c = def.cup;
     const d = Math.hypot(p.x - c.x, p.z - c.z); const rr = def.ringRadii;
@@ -315,8 +339,35 @@ export class Game {
     this.missTimer = 1.25;
     this.updateHud();
   }
+  onRunFail() {
+    this.setState('runend');
+    const cleared = Math.max(0, this.hole - 1);
+    Save.hardcoreClear(cleared);
+    Save.hardcoreReach(this.hole);
+    $('retrybtn').style.display = 'none';
+    $('makepanel').classList.remove('on');
+    this.hideBanner();
+    this.showRunEnd(false);
+    this.updateHud();
+  }
+  showRunEnd(win) {
+    const h = Save.hardcore();
+    $('runTitle').textContent = win ? 'HARDCORE CLEAR' : 'RUN OVER';
+    $('runLead').textContent = win ? 'Nine holes. Nine shots.' : 'Back to hole 1';
+    $('runFar').textContent = win ? `This run: ${this.run.shots} shots.` : `Reached hole ${this.hole} of ${HOLE_COUNT}. Cleared ${Math.max(0, this.hole - 1)}.`;
+    $('runBest').textContent = `Best run: hole ${h.bestReached || 0} · Clears ${h.clears || 0}`;
+    $('bRunAgain').textContent = win ? 'RUN IT BACK' : 'RESTART RUN';
+    $('runend').classList.add('on');
+  }
+  startRun() {
+    this.run = { active: true, shots: 0 };
+    Save.hardcoreBumpRun();
+    this.rulesKind = 'run';
+    this.startHole(1, { kind: 'run' });
+  }
 
   retry() {
+    if (this.isRun()) return;
     if (this.state === 'intro') { this.endIntro(); return; }
     if (this.state !== 'rolling' && this.state !== 'miss' && this.state !== 'make' && this.state !== 'aim') return;
     if (this.state === 'rolling') { this.curPath.push([this.ballCur.x, this.ballCur.y, this.ballCur.z]); this.lastPath = this.curPath.slice(); }
@@ -348,10 +399,22 @@ export class Game {
   }
   starsStr(n, total = 3) { return '★'.repeat(n) + '<span class="off">' + '☆'.repeat(total - n) + '</span>'; }
   updateHud() {
+    if (!this.def) return;
+    if (this.isRun()) {
+      const h = Save.hardcore();
+      $('hName').textContent = `Hole ${this.hole}/${HOLE_COUNT} · ${this.def.title}`;
+      $('hAtt').textContent = `Run: ${this.run.shots} shot${this.run.shots === 1 ? '' : 's'}`;
+      $('hStar').textContent = `Best: hole ${h.bestReached || 0}`;
+      return;
+    }
     const c = Save.ch(this.hole);
     $('hName').textContent = `Challenge ${this.hole}/${HOLE_COUNT} · ${this.def.title}`;
     $('hAtt').textContent = `Attempts: ${this.attempts}`;
     $('hStar').innerHTML = c.stars ? `Best ${this.starsStr(c.stars)}` : 'Best ★ –';
+  }
+  showRunMakeBanner() {
+    const b = $('banner'); b.style.display = 'block';
+    b.innerHTML = `<div class="big pop">HOLE CLEAR</div><div class="att">Hole ${this.hole} of ${HOLE_COUNT} · shot ${this.run.shots}</div>`;
   }
   showMakeBanner(stars) {
     const first = this.attempts === 1; const b = $('banner'); b.style.display = 'block';
@@ -370,10 +433,10 @@ export class Game {
       const c = Save.ch(n), un = Save.isUnlocked(n); const meta = buildHole(n);
       const d = document.createElement('div'); d.className = 'card' + (un ? '' : ' locked'); d.dataset.n = n;
       d.innerHTML = `<div class="num">${n}</div><div class="ic">${EMOJI[n - 1]}</div><div class="nm">${meta.title}</div><div class="st">${c.stars ? this.starsStr(c.stars) : (un ? '<span class="off">☆☆☆</span>' : '')}</div><div class="bt">${c.best ? `best: ${c.best} ${c.best === 1 ? 'try' : 'tries'}` : (un ? 'not cleared' : '')}</div>${un ? '' : '<div class="lock">🔒</div>'}`;
-      if (un) d.addEventListener('click', () => { this.audio.init(); this.audio.ui(); this.startHole(n); });
+      if (un) d.addEventListener('click', () => { this.audio.init(); this.audio.ui(); this.startHole(n, { kind: 'challenge' }); });
       g.appendChild(d);
     }
-    const t = Save.totals(); $('selsub').textContent = `★ ${t.stars}/27 · ${t.cleared}/9 cleared — one shot, miss and go again`;
+    const t = Save.totals(); $('selsub').textContent = `Training course · ★ ${t.stars}/27 · ${t.cleared}/9 cleared — one shot, miss and go again`;
   }
   openSelect() {
     this.buildSelect(); this.showScreen('select'); this.state = 'select'; this.menuReturn = 'select';
@@ -385,6 +448,8 @@ export class Game {
     this.showScreen('title'); this.state = 'title'; this.timeouts.forEach(clearTimeout); this.timeScale = 1;
     this.aimDots.count = 0; this.arrow.visible = false; this.ghostDots.count = 0; this.ghostArrow.visible = false; this.marker.visible = false;
     this.rig.override = null; this.hideBanner(); $('makepanel').classList.remove('on');
+    const runend = $('runend'); if (runend) runend.classList.remove('on');
+    this.paintModes();
     if (this.def.id !== 1) this.loadView(1, true);
   }
   openResults() {
@@ -401,11 +466,16 @@ export class Game {
 
   bindUI() {
     const tap = (id, fn) => { const el = $(id); el.addEventListener('click', (e) => { e.preventDefault(); this.audio.init(); this.audio.ui(); fn(e); }); };
-    tap('bPlay', () => { let n = 1; for (let i = 1; i <= HOLE_COUNT; i++) { if (Save.isUnlocked(i) && !Save.ch(i).cleared) { n = i; break; } n = i; } this.startHole(n); });
+    tap('bPlay', () => {
+      if (this.mode.kind === 'run') { this.run = { active: true, shots: 0 }; Save.hardcoreBumpRun(); this.startHole(1, { kind: 'run' }); return; }
+      let n = 1; for (let i = 1; i <= HOLE_COUNT; i++) { if (Save.isUnlocked(i) && !Save.ch(i).cleared) { n = i; break; } n = i; }
+      this.startHole(n, { kind: 'challenge' });
+    });
     tap('bSelect', () => this.openSelect());
     tap('bResultsT', () => this.openResults()); tap('bSettingsT', () => this.openSettings());
     tap('bSelBack', () => this.openTitle()); tap('bSelRes', () => this.openResults()); tap('bSelSet', () => this.openSettings());
-    tap('bGear', () => this.openSettings()); tap('bMenu', () => this.openSelect());
+    tap('bGear', () => this.openSettings()); tap('bMenu', () => { if (this.isRun()) this.openTitle(); else this.openSelect(); });
+    document.querySelectorAll('#modepick .mode').forEach(btn => btn.addEventListener('click', () => { if (btn.disabled) return; this.audio.ui(); this.setMode(btn.dataset.mode); }));
     tap('hudinfo', () => {
       if (this.state === 'intro' || this.clueOpen) this.closeClue();
       else if (this.def && (this.state === 'aim' || this.state === 'rolling' || this.state === 'miss' || this.state === 'make')) this.openClue();
@@ -416,12 +486,16 @@ export class Game {
     tap('pipshow', () => { this.pipDismissed = false; });
     tap('bRecenter', () => this.recenter());
     tap('retrybtn', () => this.retry());
-    tap('bNext', () => { if (this.hole >= HOLE_COUNT) this.openResults(); else this.startHole(this.hole + 1); });
-    tap('bReplay', () => this.startHole(this.hole, { intro: false })); tap('bToSel', () => this.openSelect());
-    tap('bRSel', () => this.openSelect()); tap('bRAgain', () => this.startHole(1));
+    tap('bNext', () => { if (this.isRun()) this.startHole(this.hole + 1); else if (this.hole >= HOLE_COUNT) this.openResults(); else this.startHole(this.hole + 1); });
+    tap('bReplay', () => { if (!this.isRun()) this.startHole(this.hole, { intro: false, kind: 'challenge' }); });
+    tap('bToSel', () => { if (this.isRun()) this.openTitle(); else this.openSelect(); });
+    tap('bRunAgain', () => { $('runend').classList.remove('on'); this.run = { active: true, shots: 0 }; Save.hardcoreBumpRun(); this.startHole(1, { kind: 'run' }); });
+    tap('bRunTitle', () => this.openTitle());
+    tap('bRSel', () => this.openSelect()); tap('bRAgain', () => this.startHole(1, { kind: 'challenge' }));
     let armed = false; const rr = (id) => { const el = $(id); el.addEventListener('click', () => { if (!armed) { armed = true; el.textContent = 'Tap again to confirm'; setTimeout(() => { armed = false; el.textContent = 'Reset progress'; }, 2500); return; } armed = false; el.textContent = 'Reset progress'; Save.resetProgress(); this.toast('Progress reset'); this.syncSettings(); if (this.screen === 'results') this.openResults(); if (this.screen === 'select') this.buildSelect(); if (this.screen === 'hud') this.openSelect(); }); };
     rr('bResetProg'); rr('bRReset');
     tap('bSetClose', () => { $('settings').classList.remove('on'); if (this.screen === 'select') this.buildSelect(); });
+    this.paintModes();
     document.querySelectorAll('#settings .tg').forEach(t => t.addEventListener('click', () => {
       const k = t.dataset.k; Save.set(k, !Save.settings[k]); this.syncSettings();
       if (k === 'sound') { this.audio.init(); this.audio.setEnabled(Save.settings.sound); }
@@ -766,7 +840,7 @@ export class Game {
           ball: { x: self.ballCur.x, y: self.ballCur.y, z: self.ballCur.z }, stars: sv.stars, best: sv.best, cleared: Save.all().map(c => c.cleared), starsAll: Save.all().map(c => c.stars), bestAll: Save.all().map(c => c.best),
           totals: Save.totals(), webgl: !!self.renderer.getContext(), clock: self.sim && self.sim.clock, last: self.lastShot, ready: true };
       },
-      async loadHole(n, o = {}) { await self.startHole(n, { intro: !!o.intro }); if (!o.intro) { self.hideBanner(); } return self.state; },
+      async loadHole(n, o = {}) { await self.startHole(n, { intro: !!o.intro, kind: o.kind || 'challenge' }); if (!o.intro) { self.hideBanner(); } return self.state; },
       /** Fire the one shot; resolves with 'make' | 'miss-rest' | 'miss-oob'. Default runs the physics instantly (turbo); {realtime:true} waits for real-time play. */
       shoot(yaw, power, o = {}) {
         return new Promise((res) => {
