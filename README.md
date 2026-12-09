@@ -1,13 +1,75 @@
-# Pete's Roadside Putt-Putt — one-shot trick shots
+# Pete's Roadside Putt-Putt
 
-A mobile-first 3D mini-golf trick-shot game (Three.js + Rapier). Nine challenges, **one shot each**. Miss and you retry about a second later; the score is *attempts-to-make* and stars (★★★ first attempt, ★★ attempts 2–4, ★ 5+). Challenges unlock in sequence.
+A mobile-first 3D mini-golf game (Three.js + Rapier). Three courses, nine holes each. Two tracks:
 
-## Run
-Static site, no build step. From this folder:
+- **Trick Shot** is free. **Retry** means a miss lets you try the hole again (score is attempts, with stars). **Hardcore** is one miss and the run is over.
+- **Par 3** is stroke play with a 6-stroke cap, gathering, a bag, Pete's shop, and a daily chest. It is open to everyone until shortly before the Jan 13 mint. `PAR3_MEMBERS_ONLY` in `src/model.js` is the one switch that closes it to non-members. It defaults to `false`. The member-card preview only becomes a way in after that switch is on. It does not unlock Par 3 while the switch is off.
 
-    python3 -m http.server 8000      # then open http://localhost:8000/
+The player lands on **Pete's Front Counter** and comes back there after a round. Progress still lives in `localStorage` (`fairway.trickshot.v1` and `fairway.gathering.v1`). Those keys are not wiped or rewritten when a cloud copy arrives.
 
-Useful URLs/flags: `?unlock=all` (or Settings > "Unlock all challenges") unlocks every challenge.
+## Run the game
+Static site. From this folder:
+
+    python3 -m http.server 8000
+
+Open http://localhost:8000/ . Portrait phone is the layout that matters.
+
+Useful URLs: `?course=1` (Training), `?course=2`, `?course=3` (or `course2` / `course3`), `?mode=hard|hardcore|normal`, `?hole=4`, `?member=1` (preview the member tag; it does not gate Par 3), `?api=http://127.0.0.1:8787` (scorebook), `?api=off` (stay on this phone).
+
+`?unlock=all` and `window.__fairway` are **not** in the public page. Open `dev.html` for the internal build (course-aware `shoot`, `simulate`, `solution`, and the unlock toggle). The public deploy is `dist/`, built with `node tools/build-public.mjs`. It omits `dev.html`, `src/internal.js`, and `src/solutions*.js`.
+
+## Scorebook
+A finished trick-shot or par-3 card stores every shot as `yaw`, `power`, and the release tick, plus the round seed. The scorebook replays those shots with `src/sim.js` and either confirms the card or rejects it.
+
+Physics, checked against the code: the sim steps at a fixed 120 Hz (`DT` in `src/consts.js`). Moving obstacles are `kinPose`, a pure function of phase and the clock. Each trick-shot attempt builds a fresh world (`Sim.build` from `resetBall` / `loadView`). Nothing in `src/sim.js` calls `Math.random`.
+
+The round seed comes from the scorebook before the first shot. Each attempt derives its own seed (`attemptSeed`) and shifts **tee**, **wind**, and **obstacle phase**. Recorded heroes in `solutions*.js` are for the authored holes. They do not replay on a stamped card. If the scorebook can't be reached, play continues on a local seed and the card stays on the phone, unverified. A wallet is not required.
+
+Verify locally (this is the check that actually runs):
+
+    node tools/verify-demo.mjs
+    OWNER_TOKEN='choose-a-long-secret' node tools/scorebook.mjs
+
+The scorebook listens on http://127.0.0.1:8787 . The owner book is http://127.0.0.1:8787/owner . It is not linked from the game, and `dist/` does not contain it.
+
+### Owner book
+Phone page for sessions, retention, holes, makes, misses, mode, quits, and economy (gather, bag, shop, chest), with Par 3 broken out while it is open to everyone. Verification counts (verified, rejected, pending, allowlist) come from the round rows.
+
+Protection: the page is a lock. Numbers load only from `GET /v1/owner` with `Authorization: Bearer <OWNER_TOKEN>`. A wrong key gets 401. The response has no cross-origin header, so the game on another origin cannot read it. On Cloudflare, set the secret with `npx wrangler pages secret put OWNER_TOKEN` (free; the value is not stored in the repo). Leave the secret unset and the route answers 503. The token is not printed in the server log.
+
+One dashboard load is three indexed queries, capped at 100 accounts, 400 rounds (no shot lists), and 150 event batches. The page says how many rows that request actually read.
+
+`tools/solve.mjs --verify` replays the authored heroes for all three courses (no seed). `tools/rate.mjs` and `tools/box.mjs` are the make-rate and window probes. `tools/solve2.mjs` and `tools/solve3.mjs` are the older course searches.
+
+### Why the free Cloudflare Worker does not run the replay
+Workers Free allows **10ms of CPU** per request. A training-hole replay measures about **16–32ms** after warmup (the first call in a process was ~118ms). Snapshot restore alone was ~8ms, so chopping a shot into chunks does not fit either. Turning replay on inside the Worker needs **Workers Paid**, which is **$5 USD per month** minimum. This slice does not enable that, and it does not spend anything.
+
+The Worker + D1 path is still the data layer: anonymous account id, the issued seed, the shot list, cloud save of the two local keys, and **one analytics batch per sync** (session, holes reached, makes, misses, mode, quit, economy). Not one row per shot. If D1 returns a daily-limit error, the client keeps the card locally and retries later. Play does not stop.
+
+| | Free tier (do not exceed on purpose) |
+|---|---|
+| Workers | 100,000 requests/day, 10ms CPU |
+| D1 | 5M rows read/day, 100k rows written/day, 5 GB, 500 MB per database |
+
+Since 1 Sep 2026, D1 **fails the query** when the daily cap is hit.
+
+### Hosting order (owner approval — not done here)
+GitHub Free only serves Pages from a **public** repo. Making `poochie024/fairway-trickshot` private before the new host is live takes the current site down. Do this in order. Do not skip ahead.
+
+1. Review and merge this PR only when the live site is allowed to change. Merging runs the Pages workflow, which now publishes `dist/` (the public build) rather than the whole repo.
+2. Create a free Cloudflare account if you don't have one. Do not add a paid plan.
+3. `npx wrangler login` (free).
+4. `npx wrangler d1 create fairway-scorebook` (free tier). Copy the database id into `wrangler.toml`, replacing the placeholder. Do not create extra databases.
+5. `npx wrangler d1 execute fairway-scorebook --remote --file=worker/schema.sql`
+6. `node tools/build-public.mjs`
+7. `npx wrangler pages deploy dist --project-name fairway-trickshot` — this is the **free** `*.pages.dev` host. Not deployed by this PR. Do not attach a custom domain (leave the pages.dev subdomain).
+8. Open the pages.dev URL, play a stamped round against the function, and confirm the game loads.
+9. Point people at the pages.dev URL.
+10. **Only then** set the GitHub repo to private, and turn off GitHub Pages. If you flip private first, the github.io link dies and there is nothing behind it.
+
+Repo visibility was not changed. Nothing was deployed. Pinata and on-chain SVG belong to the later NFT art pipeline; they are not in this slice. A real wallet link, mint, and payments are not in this slice either. The counter leaves a disabled wallet slot and a member-tag spot for after the mint.
+
+What is stubbed: tournament rules (the entry sheet is real, the rules are not), real membership (the tag preview is display-only while Par 3 is open), wallet link, and in-worker replay until a paid CPU budget exists. The local scorebook runs the replay today. Par 3, gathering, the bag, the shop, and chests write the same analytics batch as trick shot.
 
 ## Controls (touch first, mouse works too)
 - Drag back from the ball (slingshot) and release to shoot; pull length = power.
@@ -15,16 +77,19 @@ Useful URLs/flags: `?unlock=all` (or Settings > "Unlock all challenges") unlocks
 - Cup rings are visual feedback only (no scoring effect).
 
 ## Files
-- `index.html` – all CSS and screens (title, select, HUD, banner, results, settings), import map.
-- `src/sim.js`, `consts.js`, `geom.js`, `builder.js` – deterministic fixed-120 Hz Rapier simulation and the course-building DSL. Moving obstacles are pure functions of the integer tick clock, and a fresh world is built every attempt.
-- `src/course.js` – the 9 challenges. `src/solutions.js` – recorded solutions (generated by `tools/solve.mjs`).
-- `src/view.js`, `materials.js`, `camrig.js`, `fx.js`, `audio.js`, `save.js`, `game.js`, `main.js` – rendering, chase camera, particles, WebAudio synth sounds, localStorage (`fairway.trickshot.v1`), the state machine and UI.
-- `vendor/` three.js r187 and Rapier 0.21 (WASM embedded); `assets/` textures and HDRI.
-- `tools/` – node/Playwright tooling: `solve.mjs` (parallel solver, uses the same sim modules via worker_threads), `box.mjs` (re-centres a solution on its largest make window and measures it), `win.mjs`/`map.mjs`/`pscan.mjs` (window probes), `rate.mjs` (random-shot make rate), `e2e.mjs` (full end-to-end test + screenshots), probes and screenshot scripts.
-- `shots/` – screenshots from the 390x844 touch run.
+- `index.html` – CSS and screens, including Pete's Front Counter. `dev.html` – internal build entry (not in the public deploy).
+- `src/sim.js`, `consts.js`, `geom.js`, `builder.js` – deterministic fixed-120 Hz Rapier simulation and the course-building DSL.
+- `src/course.js`, `course2.js`, `course3.js`, `courses.js` – Training, Course 2, and Course 3.
+- `src/solutions.js`, `solutions2.js`, `solutions3.js` – authored heroes. Shipped in the repo for the solver. Omitted from `dist/`.
+- `src/attempt.js`, `replay.js`, `verify.js`, `score.js`, `ledger.js`, `scorebook.js`, `counter.js` – seeds, replay, the local account, and the Front Counter.
+- `src/gather.js`, `gatherSave.js` – gathering, bag, shop, chests. Numbers are unchanged.
+- `src/view.js`, `materials.js`, `camrig.js`, `fx.js`, `audio.js`, `save.js`, `game.js`, `main.js` – rendering and the state machine.
+- `functions/v1/` – Cloudflare Pages functions (D1). `worker/schema.sql` – the tables. `wrangler.toml` – Pages + D1 binding (placeholder database id).
+- `vendor/` three.js r187 and Rapier 0.21; `assets/` textures and HDRI.
+- `tools/solve.mjs`, `solve2.mjs`, `solve3.mjs`, `box.mjs`, `rate.mjs`, `verify-demo.mjs`, `scorebook.mjs`, `build-public.mjs`.
 
-## Debug hook
-`window.__fairway`: `state`, `loadHole(n)`, `shoot(yaw, power)`, `holeInfo(n)`, `solution(n)`, `unlockAll()`, `finishRound()`, `fps()` (plus `simulate`, `debugCam`, `openResults`, `resetProgress`).
+## Debug hook (internal build only)
+Open `dev.html`, then `window.__fairway`: `state` (includes `course`), `setCourse(id)`, `loadHole(n)`, `shoot(yaw, power)`, `holeInfo(n)`, `solution(n)`, `simulate(n, yaw, power, t)`, `unlockAll()`, `finishRound()`, `fps()`. `simulate` / `solution` / `holeInfo` follow the active course (Training, Course 2, or Course 3). The public page does not set `window.__fairway`.
 
 ## Challenges and recorded solutions
 Yaw is in radians (0 = down the course, + = right), power 0..1, `t` is the obstacle-clock tick (120 Hz) at release. It only matters for moving obstacles. In live play the clock runs while you aim, so on timed holes the player's release moment decides it; the debug hook can force `t`. `tol` is the measured half-width of the make window per axis **with the other axes held at the solution** (power in percentage points of the full pull, `t` as the total real-time window). Windows were widened in run 2 and every centre was re-picked by `tools/box.mjs` (largest all-make box).
@@ -51,7 +116,7 @@ Compare run 1: hole 1 was ±0.4% power; the rest were between ±0.57° and ±2.5
 - Still tricks, not gimmes: a random shot (yaw uniform ±0.9 rad, power 0.2–1, random clock) makes hole 1 in ~32% (tutorial, the rails funnel wild shots), and 0.4–5% on the rest (`tools/rate.mjs`; 500 shots/hole: h2 3.8%, h3 3.0%, h4 4.4%, h5 0.8%, h6 5.0%, h7 0.4%, h8 2.6%, h9 1.2%).
 - Targets missed, honestly: **hole 9** is ±1.1° / ±1.9% (target was ±1° / ±2.5%; kept as the hardest) and hole 7's yaw is right at ±1.0°. The windmill/gate timing couples with power, so the real joint window on timed holes is a diagonal and smaller than the per-axis numbers (`tools/box.mjs` prints the all-make joint box too, e.g. hole 9 ±0.6° / ±1.5%).
 
-Every solution was found by the solver and re-played in the real browser by `tools/e2e.mjs` (38/38 checks pass: sequential unlock, results screen, persistence, settings "Unlock all challenges" toggle, `?unlock=all`, and zero console errors).
+Every solution was found by the solver. `node tools/solve.mjs --verify` replays all 27 authored heroes (9/9 on each course). The old `tools/e2e.mjs` browser script is not in this repo. Unlock-all and `?unlock=all` exist only in the internal build (`dev.html`).
 
 ## Honest visual gaps (vs. Golf Battle)
 - Low-poly/primitive scenery (cone/blob trees, bushes, rocks; run 2 added poplars, bushes and pebble clusters); no characters, no animated crowd; Pete is a billboard.

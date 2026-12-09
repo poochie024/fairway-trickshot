@@ -1,0 +1,12 @@
+# Cloudflare Pages + D1 for the scorebook. Do not deploy from this repo until
+# the owner says so. database_id is a placeholder: `wrangler d1 create` prints
+# the real one. Creating the database is a free-tier action. Do not attach a
+# custom domain and do not enable Workers Paid.
+name = "fairway-trickshot"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "fairway-scorebook"
+database_id = "00000000-0000-0000-0000-000000000000"
