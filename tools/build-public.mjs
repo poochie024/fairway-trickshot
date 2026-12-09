@@ -8,6 +8,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
 const skipNames = new Set([
   'solutions.js', 'solutions2.js', 'solutions3.js', 'internal.js',
+  'owner-page.js', 'owner-report.js',
   'dev.html', 'dist', 'node_modules', '.git', 'tools', 'functions', 'server', 'worker',
 ]);
 
@@ -36,7 +37,7 @@ function walk(dir) {
   for (const name of fs.readdirSync(dir)) {
     const p = path.join(dir, name);
     if (fs.statSync(p).isDirectory()) walk(p);
-    else if (/solutions|internal\.js|dev\.html/.test(name)) leaked.push(p);
+    else if (/solutions|internal\.js|dev\.html|owner-page|owner-report/.test(name)) leaked.push(p);
   }
 }
 walk(dist);

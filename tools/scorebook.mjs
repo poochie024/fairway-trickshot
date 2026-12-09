@@ -60,21 +60,30 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const { db, verify } = await ready();
   const port = Number(process.env.PORT || 8787);
+  const ownerToken = process.env.OWNER_TOKEN || '';
+  if (!ownerToken) {
+    console.error('Set OWNER_TOKEN before starting the scorebook. The owner book stays shut without it.');
+    process.exit(1);
+  }
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const c of req) chunks.push(c);
     const body = Buffer.concat(chunks);
+    const headers = { 'content-type': req.headers['content-type'] || 'application/json' };
+    if (req.headers.authorization) headers.authorization = req.headers.authorization;
+    if (req.headers.origin) headers.origin = req.headers.origin;
     const request = new Request(`http://127.0.0.1:${port}${req.url}`, {
       method: req.method,
-      headers: { 'content-type': req.headers['content-type'] || 'application/json' },
+      headers,
       body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
     });
-    const response = await handle(request, db, { verify });
+    const response = await handle(request, db, { verify, ownerToken });
     res.statusCode = response.status;
     response.headers.forEach((v, k) => res.setHeader(k, v));
     res.end(Buffer.from(await response.arrayBuffer()));
   });
   server.listen(port, '127.0.0.1', () => {
     console.log(`scorebook on http://127.0.0.1:${port}  (replay on, sqlite ${dbPath})`);
+    console.log(`owner book http://127.0.0.1:${port}/owner  (key is OWNER_TOKEN, not printed)`);
   });
 }

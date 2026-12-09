@@ -47,3 +47,6 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_account ON events (account_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_rounds_created ON rounds (created_at);
+CREATE INDEX IF NOT EXISTS idx_events_created ON events (created_at);
+CREATE INDEX IF NOT EXISTS idx_accounts_updated ON accounts (updated_at);

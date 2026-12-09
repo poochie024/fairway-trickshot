@@ -116,7 +116,10 @@ function packBuffer() {
       row.reached = e.hole;
       holes[k] = row;
     } else if (e.kind === 'economy') {
-      economy.push({ flow: e.flow, action: e.action, material: e.material || null, gold: e.gold ?? null, reason: e.reason || null });
+      economy.push({
+        flow: e.flow, action: e.action, material: e.material || null, gold: e.gold ?? null,
+        reason: e.reason || null, mode: e.mode || null, courseId: e.courseId || null,
+      });
     } else if (e.kind === 'quit') quit = { hole: e.hole || null, reason: e.reason || null, courseId: e.courseId || null, mode: e.mode || null };
   }
   const session = state.sessions[state.sessions.length - 1] || null;
@@ -127,6 +130,7 @@ function packBuffer() {
     holes: Object.values(holes),
     economy,
     quit,
+    quits: state.buffer.filter((e) => e.kind === 'quit').map((e) => ({ hole: e.hole || null, reason: e.reason || null, courseId: e.courseId || null, mode: e.mode || null })),
     shotCount,
   };
 }

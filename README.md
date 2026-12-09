@@ -28,7 +28,16 @@ The round seed comes from the scorebook before the first shot. Each attempt deri
 Verify locally (this is the check that actually runs):
 
     node tools/verify-demo.mjs
-    node tools/scorebook.mjs          # http://127.0.0.1:8787  replay on
+    OWNER_TOKEN='choose-a-long-secret' node tools/scorebook.mjs
+
+The scorebook listens on http://127.0.0.1:8787 . The owner book is http://127.0.0.1:8787/owner . It is not linked from the game, and `dist/` does not contain it.
+
+### Owner book
+Phone page for sessions, retention, holes, makes, misses, mode, quits, and economy (gather, bag, shop, chest), with Par 3 broken out while it is open to everyone. Verification counts (verified, rejected, pending, allowlist) come from the round rows.
+
+Protection: the page is a lock. Numbers load only from `GET /v1/owner` with `Authorization: Bearer <OWNER_TOKEN>`. A wrong key gets 401. The response has no cross-origin header, so the game on another origin cannot read it. On Cloudflare, set the secret with `npx wrangler pages secret put OWNER_TOKEN` (free; the value is not stored in the repo). Leave the secret unset and the route answers 503. The token is not printed in the server log.
+
+One dashboard load is three indexed queries, capped at 100 accounts, 400 rounds (no shot lists), and 150 event batches. The page says how many rows that request actually read.
 
 `tools/solve.mjs --verify` replays the authored heroes for all three courses (no seed). `tools/rate.mjs` and `tools/box.mjs` are the make-rate and window probes. `tools/solve2.mjs` and `tools/solve3.mjs` are the older course searches.
 

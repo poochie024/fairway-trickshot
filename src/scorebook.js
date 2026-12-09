@@ -1,6 +1,8 @@
 // Scorebook HTTP API. No physics import: the worker stays inside the free CPU cap.
 // Pass opts.verify (from src/verify.js) only where a replay is allowed to run.
 import { COURSE_IDS, isUuid, MODE_IDS, RULES } from './model.js';
+import { ownerReport } from './owner-report.js';
+import { OWNER_PAGE } from './owner-page.js';
 
 const MAX_BODY = 700000;
 
@@ -101,9 +103,64 @@ function sortKey(mode, score) {
   return score.total | 0;
 }
 
+function ownerTokenOk(request, token) {
+  if (!token) return false;
+  const header = request.headers.get('authorization') || '';
+  const presented = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!presented || presented.length !== token.length) return false;
+  let diff = 0;
+  for (let i = 0; i < presented.length; i++) diff |= presented.charCodeAt(i) ^ token.charCodeAt(i);
+  return diff === 0;
+}
+
+function ownerJson(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-robots-tag': 'noindex',
+    },
+  });
+}
+
 export async function handle(request, db, opts = {}) {
-  if (request.method === 'OPTIONS') return json({ ok: true });
   const url = new URL(request.url);
+  if (url.pathname === '/owner' || url.pathname === '/owner/') {
+    if (request.method !== 'GET' && request.method !== 'HEAD') return ownerJson({ ok: false }, 405);
+    return new Response(request.method === 'HEAD' ? null : OWNER_PAGE, {
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-robots-tag': 'noindex, nofollow',
+        'referrer-policy': 'no-referrer',
+      },
+    });
+  }
+  if (url.pathname === '/v1/owner') {
+    const origin = request.headers.get('origin');
+    if (origin) {
+      try {
+        if (new URL(origin).host !== url.host) return ownerJson({ ok: false, error: 'no' }, 403);
+      } catch (e) {
+        return ownerJson({ ok: false, error: 'no' }, 403);
+      }
+    }
+    if (!opts.ownerToken) return ownerJson({ ok: false, error: 'owner key is not set' }, 503);
+    if (!ownerTokenOk(request, opts.ownerToken)) {
+      await new Promise((r) => setTimeout(r, 300));
+      return ownerJson({ ok: false, error: 'unauthorized' }, 401);
+    }
+    if (!db) return ownerJson({ ok: false, error: 'scorebook storage is not bound' }, 500);
+    try {
+      return ownerJson(await ownerReport(db));
+    } catch (e) {
+      const message = String(e && e.message || e);
+      if (limited(message)) return ownerJson({ ok: false, limited: true, error: 'scorebook is full for today' }, 429);
+      return ownerJson({ ok: false, error: 'owner book failed' }, 500);
+    }
+  }
+  if (request.method === 'OPTIONS') return json({ ok: true });
   if (url.pathname === '/v1/health' && request.method === 'GET') {
     return json({ ok: true, rules: RULES, replay: !!opts.verify });
   }

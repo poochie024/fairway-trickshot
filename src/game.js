@@ -595,6 +595,9 @@ export class Game {
       paintCounter(this);
     }).catch(() => {});
   }
+  noteEconomy(detail) {
+    Ledger.economy({ mode: this.mode && this.mode.id, courseId: this.courseId, ...detail });
+  }
   async playOfficial(courseId, modeId) {
     if (modeId === 'normal' && !Ledger.par3Playable()) {
       this.toast('Par 3 is members-only right now.');
@@ -729,7 +732,7 @@ export class Game {
   }
   tryCollect(node) {
     const res = GatherSave.collect(this.courseId, this.hole, node.index);
-    Ledger.economy({ flow: 'gather', action: res.ok ? 'collect' : 'refuse', material: res.material || node.material, reason: res.ok ? null : res.reason });
+    this.noteEconomy({ flow: 'gather', action: res.ok ? 'collect' : 'refuse', material: res.material || node.material, reason: res.ok ? null : res.reason });
     if (res.ok) {
       node.got = true;
       if (this.view && this.view.setGather) this.view.setGather(this.activeNodes.filter((n) => !n.got));
@@ -761,7 +764,7 @@ export class Game {
     b.setAttribute('aria-label', `Bag, ${used} of ${cap}`);
   }
   openBag() {
-    Ledger.economy({ flow: 'bag', action: 'open', gold: GatherSave.gold() });
+    this.noteEconomy({ flow: 'bag', action: 'open', gold: GatherSave.gold() });
     const rows = $('bagrows'); if (!rows) return;
     rows.innerHTML = '';
     $('baggold').textContent = `${GatherSave.gold()} play gold · ${GatherSave.used()}/${GatherSave.capacity()} · gathered today ${GatherSave.nodesToday()}/${GATHER.dailyNodeCap}`;
@@ -779,7 +782,7 @@ export class Game {
     $('bag').classList.add('on');
   }
   openShop() {
-    Ledger.economy({ flow: 'shop', action: 'open', gold: GatherSave.gold() });
+    this.noteEconomy({ flow: 'shop', action: 'open', gold: GatherSave.gold() });
     const rows = $('shoprows'); if (!rows) return;
     rows.innerHTML = '';
     $('shopgold').textContent = `${GatherSave.gold()} play gold. Commons only. What Pete sells is soulbound.`;
@@ -796,7 +799,7 @@ export class Game {
       btn.disabled = left <= 0;
       btn.addEventListener('click', () => {
         const res = GatherSave.buy(id);
-        Ledger.economy({ flow: 'shop', action: res.ok ? 'buy' : 'refuse', material: id, gold: GatherSave.gold(), reason: res.ok ? null : res.reason });
+        this.noteEconomy({ flow: 'shop', action: res.ok ? 'buy' : 'refuse', material: id, gold: GatherSave.gold(), reason: res.ok ? null : res.reason });
         if (!res.ok) {
           const msg = res.reason === 'gold' ? 'Not enough gold.' : res.reason === 'full' ? 'Bag is full.' : res.reason === 'allowance' ? 'Daily allowance used up.' : 'Not for sale.';
           this.toast(msg);
@@ -811,7 +814,7 @@ export class Game {
   }
   offerChest(mode) {
     const drop = GatherSave.awardChest(mode);
-    Ledger.economy({ flow: 'chest', action: drop.ok ? 'award' : 'limit', gold: drop.ok ? drop.gold : GatherSave.gold(), reason: drop.ok ? null : drop.reason });
+    this.noteEconomy({ flow: 'chest', action: drop.ok ? 'award' : 'limit', gold: drop.ok ? drop.gold : GatherSave.gold(), reason: drop.ok ? null : drop.reason });
     if (!drop.ok) { const label = { normal: 'Par 3', hard: 'Retry', hardcore: 'Hardcore' }[mode] || mode; this.toast(`No ${label} chest today. The limit is ${GATHER.chestDailyLimit}.`); return; }
     const title = { normal: 'PAR 3 CHEST', hard: 'RETRY CHEST', hardcore: 'HARDCORE CHEST' }[mode] || 'CHEST';
     $('chestTitle').textContent = title;
