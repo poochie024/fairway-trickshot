@@ -96,13 +96,14 @@ export const Save = {
   save: persist,
   track() { return trackOf(data.settings.mode || 'hard'); },
   isUnlocked(n) {
-    if (data.settings.unlockAll || n === 1) return true;
+    if (n === 1) return true;
+    if (globalThis.__fairwayInternalOk && data.settings.unlockAll) return true;
     const holes = (course().tracks[this.track()] || blankTrack()).holes;
     return !!holes[n - 2];
   },
   /** Next course opens on a track only after the previous course is cleared on that same track. */
   isCourseUnlocked(id, mode = data.settings.mode || 'hard') {
-    if (data.settings.unlockAll || id === 'training') return true;
+    if ((globalThis.__fairwayInternalOk && data.settings.unlockAll) || id === 'training') return true;
     const i = COURSE_ORDER.indexOf(id);
     if (i <= 0) return false;
     const prev = data.courses[COURSE_ORDER[i - 1]];

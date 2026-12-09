@@ -2,19 +2,20 @@ import * as THREE from 'three';
 import RAPIER from 'rapier';
 import { DT, BALL_R, VMAX, CUP_CAPTURE_R } from './consts.js';
 import { Sim } from './sim.js';
-import { buildHole } from './course.js';
 import { COURSES, HOLE_COUNT, courseById, buildCourseHole } from './courses.js';
 import { loadMaterials } from './materials.js';
 import { buildView, makeLights, followSun, makeBall } from './view.js';
 import { Particles } from './fx.js';
 import { CamRig, angDiff } from './camrig.js';
 import { Audio } from './audio.js';
-import { Save, starsFor } from './save.js';
+import { Save } from './save.js';
 import { modeById, STROKE_CAP, PAR, scoreName } from './modes.js';
 import { MATERIALS, GATHER } from './gather.js';
 import { GatherSave } from './gatherSave.js';
-import { SOL } from './solutions.js';
 import { headingDir, ridingPoint } from './geom.js';
+import { Ledger } from './ledger.js';
+import { paintSeed } from './attempt.js';
+import { bindCounter, paintCounter } from './counter.js';
 
 const $ = (id) => document.getElementById(id);
 // Same stops as #gauge .fill. Sampled in sRGB so the line matches the bar at the same power.
@@ -80,6 +81,8 @@ export class Game {
     this.fx2d = $('fx'); this.fxc = this.fx2d.getContext('2d');
     onProgress(0.9, 'Building the course…');
     this.audio.setEnabled(Save.settings.sound);
+    Ledger.boot(new URLSearchParams(location.search));
+    Ledger.onVerified = () => { if (this.screen === 'counter' || this.screen === 'results') this.refreshScoreNote(); };
     this.bindUI(); this.bindInput();
     const fit = () => this.resize();
     window.addEventListener('resize', fit);
@@ -146,6 +149,8 @@ export class Game {
   loadView(n, background = false) {
     if (this.view) { this.view.dispose(); this.view = null; }
     this.def = buildCourseHole(this.courseId, n); this.def.id = n; this.hole = n;
+    const seed = Ledger.attemptSeed(n, this.shotOrdinal());
+    if (seed != null) paintSeed(this.def, seed, { tee: true });
     this.def.showNodes = !!this.showNodes;
     this.view = buildView(this.def, this.M, this.scene);
     this.refreshNodes();
@@ -213,13 +218,28 @@ export class Game {
     }
   }
   pickGame(which) {
+    if (which === 'par3' && !Ledger.memberPreview()) {
+      this.toast("Par 3 stays locked. Hold up the preview card on the counter.");
+      this.paintModes();
+      return;
+    }
     if (which === 'par3') this.setMode('normal');
     else if (this.mode.id === 'normal') this.setMode('hard');
     else this.paintModes();
     if (this.screen === 'select') this.buildSelect();
   }
-  async startHole(n, { intro = true, kind = null } = {}) {
+  async startHole(n, { intro = true, kind = null, force = false } = {}) {
     if (kind) this.rulesKind = kind;
+    if (this.isStroke() && !force && !Ledger.memberPreview()) {
+      this.toast("Par 3 is the members' nine.");
+      this.openCounter();
+      return;
+    }
+    const card = Ledger.openRound();
+    if (card) {
+      const cont = (n === card.nextHole && card.holeClosed) || (n === card.hole && !card.holeClosed) || (card.shots.length === 0 && n === 1);
+      if (!cont) this.leaveCard('skipped');
+    }
     Save.use(this.courseId);
     if (this.isRun()) Save.hardcoreReach(n);
     this.audio.init();
@@ -301,9 +321,18 @@ export class Game {
     if (this.state !== 'aim') return false;
     this.audio.init();
     if (opts.t !== undefined) this.sim.setClock(opts.t);
+    const tick = this.sim.clock | 0;
+    const i = this.shotOrdinal();
     this.attempts++;
     if (this.isStroke()) this.strokes++;
     if (this.isRun()) this.run.shots++;
+    Ledger.noteShot({
+      hole: this.hole,
+      i,
+      yaw, power, t: tick,
+      courseId: this.courseId,
+      mode: this.mode && this.mode.id,
+    });
     this.lastShot = { yaw, power }; this.curPath = [];
     const o = this.shotOrigin();
     this.sim.shoot(yaw, power, o);
@@ -338,6 +367,7 @@ export class Game {
 
   resolve() {
     const sim = this.sim; const outcome = sim.outcome;
+    Ledger.noteOutcome(outcome, sim.reason);
     this.curPath.push([this.ballCur.x, this.ballCur.y, this.ballCur.z]);
     this.lastPath = this.curPath.slice();
     $('retrybtn').style.display = outcome === 'make' || this.isRun() || this.isStroke() ? 'none' : 'inline-block';
@@ -370,6 +400,7 @@ export class Game {
     else if (run) this.showRunMakeBanner();
     else if (stroke) this.showStrokeBanner(false);
     else this.showMakeBanner(stars);
+    Ledger.holeSettled({ hole: this.hole, made: true });
     this.updateHud();
     this.later(1500, () => {
       if (this.state !== 'make' || (run && this.hole >= HOLE_COUNT)) return;
@@ -410,6 +441,7 @@ export class Game {
     this.ball.group.visible = true; this.ball.blob.visible = true;
     this.frameAtLie();
     this.setState('aim');
+    this.reseedStroke();
     this.updateHud();
     this.toast(`Lying ${this.strokes} of ${STROKE_CAP}`);
   }
@@ -440,12 +472,27 @@ export class Game {
     this.ball.group.visible = true; this.ball.blob.visible = true; this.marker.visible = false;
     this.hideBanner();
     this.frameAtLie();
+    this.reseedStroke();
     this.setState('aim');
     this.updateHud();
+  }
+  shotOrdinal() {
+    const r = Ledger.openRound();
+    if (!r) return 0;
+    let n = 0;
+    for (const s of r.shots) if (s.hole === this.hole) n++;
+    return n;
+  }
+  reseedStroke() {
+    const seed = Ledger.attemptSeed(this.hole, this.shotOrdinal());
+    if (seed == null || !this.def) return;
+    paintSeed(this.def, seed, { tee: false });
+    if (this.sim) this.sim.setClock(this.sim.clock);
   }
   onPickup() {
     const card = Save.recordNormal(this.hole, STROKE_CAP);
     if (card.justFinished) this.offerChest('normal');
+    Ledger.holeSettled({ hole: this.hole, made: false, pickedUp: true });
     this.strokes = STROKE_CAP;
     this.setState('make');
     this.makeT = 0;
@@ -472,6 +519,7 @@ export class Game {
     const cleared = Math.max(0, this.hole - 1);
     Save.hardcoreClear(cleared);
     Save.hardcoreReach(this.hole);
+    Ledger.holeSettled({ hole: this.hole, made: false });
     $('retrybtn').style.display = 'none';
     $('makepanel').classList.remove('on');
     this.hideBanner();
@@ -507,7 +555,9 @@ export class Game {
     if (this.state === 'rolling') { this.curPath.push([this.ballCur.x, this.ballCur.y, this.ballCur.z]); this.lastPath = this.curPath.slice(); }
     this.timeouts.forEach(clearTimeout); this.timeouts = [];
     this.hideBanner(); $('makepanel').classList.remove('on'); $('retrybtn').style.display = 'none';
-    this.timeScale = 1; this.resetBall();
+    this.timeScale = 1;
+    if (Ledger.openRound()) { this.loadView(this.hole); this.showScreen('hud'); this.setState('aim'); this.updateHud(); return; }
+    this.resetBall();
     this.rig.mode = 'aim'; this.rig.override = null;
     const t = this.def.tee;
     this.rig.yawT = this.lastShot && Save.settings.follow === false ? this.rig.yawT : (this.def.camYaw ?? 0);
@@ -520,9 +570,56 @@ export class Game {
 
   // ---------------------------------------------------------------- HUD / UI
   showScreen(name) {
-    for (const id of ['title', 'select', 'hud', 'results', 'intro', 'loading']) { const el = $(id); if (el) el.classList.toggle('on', id === name || (name === 'hud' && id === 'hud')); }
+    for (const id of ['title', 'select', 'hud', 'results', 'intro', 'loading', 'counter']) { const el = $(id); if (el) el.classList.toggle('on', id === name); }
     this.screen = name;
     if (name !== 'hud') this.clueOpen = false;
+  }
+  leaveCard(reason) {
+    if (!Ledger.openRound()) return;
+    Ledger.abandon(reason || 'left', this.hole);
+    this.toast('Left the card. A score that counts starts from the counter.');
+  }
+  openCounter({ leave = false } = {}) {
+    if (leave) this.leaveCard('menu');
+    this.timeouts.forEach(clearTimeout); this.timeouts = [];
+    this.timeScale = 1;
+    const runend = $('runend'); if (runend) runend.classList.remove('on');
+    this.hideBanner(); const panel = $('makepanel'); if (panel) panel.classList.remove('on');
+    this.aimDots.count = 0; this.arrow.visible = false; this.ghostDots.count = 0; this.ghostArrow.visible = false; this.marker.visible = false;
+    this.rig.override = null;
+    this.showScreen('counter'); this.state = 'counter';
+    paintCounter(this);
+    Ledger.flush().then(() => {
+      if (this.screen !== 'counter') return;
+      if (document.activeElement && document.activeElement.id === 'fcName') return;
+      paintCounter(this);
+    }).catch(() => {});
+  }
+  async playOfficial(courseId, modeId) {
+    if (modeId === 'normal' && !Ledger.memberPreview()) {
+      this.toast("Par 3 is locked. Hold up the preview card.");
+      return;
+    }
+    this.setMode(modeId);
+    if (!this.setCourse(courseId)) { this.toast('That course is still locked on this track.'); this.openCounter(); return; }
+    const go = $('fcPlayTrick'); if (go) go.disabled = true;
+    try { await Ledger.beginRound({ courseId: this.courseId, mode: modeId }); }
+    finally { if (go) go.disabled = false; }
+    const kind = modeId === 'hardcore' ? 'run' : modeId === 'normal' ? 'stroke' : 'challenge';
+    if (kind === 'run') { this.run = { active: true, shots: 0 }; Save.hardcoreBumpRun(); }
+    if (kind === 'stroke') {
+      const card = Save.normal().card;
+      if (card.every((s) => s != null)) { Save.newRound(); this.rerollGather(); }
+    }
+    this.startHole(1, { kind });
+  }
+  refreshScoreNote() {
+    if (this.screen === 'counter') paintCounter(this);
+    const note = $('scoreNote');
+    if (note && this.screen === 'results') {
+      const latest = Ledger.latest();
+      note.textContent = latest && latest.verification ? (latest.verification.status === 'verified' ? 'Verified. The replay matched this card.' : latest.verification.status === 'rejected' ? 'Rejected. The replay did not match this card.' : 'The scorebook has the card.') : '';
+    }
   }
   toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(this._tt); this._tt = setTimeout(() => t.style.display = 'none', 1800); }
   updateHint() {
@@ -632,6 +729,7 @@ export class Game {
   }
   tryCollect(node) {
     const res = GatherSave.collect(this.courseId, this.hole, node.index);
+    Ledger.economy({ flow: 'gather', action: res.ok ? 'collect' : 'refuse', material: res.material || node.material, reason: res.ok ? null : res.reason });
     if (res.ok) {
       node.got = true;
       if (this.view && this.view.setGather) this.view.setGather(this.activeNodes.filter((n) => !n.got));
@@ -657,9 +755,13 @@ export class Game {
   updateBagButton() {
     const b = $('bagbtn');
     if (!b) return;
-    b.textContent = `${GatherSave.used()}/${GatherSave.capacity()}`;
+    const used = GatherSave.used();
+    const cap = GatherSave.capacity();
+    b.innerHTML = `Bag<small>${used}/${cap}</small>`;
+    b.setAttribute('aria-label', `Bag, ${used} of ${cap}`);
   }
   openBag() {
+    Ledger.economy({ flow: 'bag', action: 'open', gold: GatherSave.gold() });
     const rows = $('bagrows'); if (!rows) return;
     rows.innerHTML = '';
     $('baggold').textContent = `${GatherSave.gold()} play gold · ${GatherSave.used()}/${GatherSave.capacity()} · gathered today ${GatherSave.nodesToday()}/${GATHER.dailyNodeCap}`;
@@ -677,6 +779,7 @@ export class Game {
     $('bag').classList.add('on');
   }
   openShop() {
+    Ledger.economy({ flow: 'shop', action: 'open', gold: GatherSave.gold() });
     const rows = $('shoprows'); if (!rows) return;
     rows.innerHTML = '';
     $('shopgold').textContent = `${GatherSave.gold()} play gold. Commons only. What Pete sells is soulbound.`;
@@ -693,6 +796,7 @@ export class Game {
       btn.disabled = left <= 0;
       btn.addEventListener('click', () => {
         const res = GatherSave.buy(id);
+        Ledger.economy({ flow: 'shop', action: res.ok ? 'buy' : 'refuse', material: id, gold: GatherSave.gold(), reason: res.ok ? null : res.reason });
         if (!res.ok) {
           const msg = res.reason === 'gold' ? 'Not enough gold.' : res.reason === 'full' ? 'Bag is full.' : res.reason === 'allowance' ? 'Daily allowance used up.' : 'Not for sale.';
           this.toast(msg);
@@ -707,6 +811,7 @@ export class Game {
   }
   offerChest(mode) {
     const drop = GatherSave.awardChest(mode);
+    Ledger.economy({ flow: 'chest', action: drop.ok ? 'award' : 'limit', gold: drop.ok ? drop.gold : GatherSave.gold(), reason: drop.ok ? null : drop.reason });
     if (!drop.ok) { const label = { normal: 'Par 3', hard: 'Retry', hardcore: 'Hardcore' }[mode] || mode; this.toast(`No ${label} chest today. The limit is ${GATHER.chestDailyLimit}.`); return; }
     const title = { normal: 'PAR 3 CHEST', hard: 'RETRY CHEST', hardcore: 'HARDCORE CHEST' }[mode] || 'CHEST';
     $('chestTitle').textContent = title;
@@ -812,6 +917,7 @@ export class Game {
     }
   }
   openSelect() {
+    if (this.screen === 'hud') this.leaveCard('menu');
     this.selectView = 'courses';
     this.buildSelect(); this.showScreen('select'); this.state = 'select'; this.menuReturn = 'select';
     this.aimDots.count = 0; this.arrow.visible = false; this.ghostDots.count = 0; this.ghostArrow.visible = false;
@@ -857,6 +963,7 @@ export class Game {
       $('rtitle').textContent = `${courseName} · “${Save.ratingTitle()}”`;
     }
     this.showScreen('results'); this.state = 'results'; this.hideBanner(); $('makepanel').classList.remove('on');
+    this.refreshScoreNote();
   }
   openSettings() { this.syncSettings(); $('settings').classList.add('on'); this.prevAudio = true; }
   syncSettings() { document.querySelectorAll('#settings .tg').forEach(t => t.classList.toggle('on', !!Save.settings[t.dataset.k])); }
@@ -886,9 +993,9 @@ export class Game {
     tap('bBagShop', () => { $('bag').classList.remove('on'); this.openShop(); });
     tap('bShopClose', () => $('shop').classList.remove('on'));
     tap('bChestOk', () => $('chest').classList.remove('on'));
-    tap('bSelBack', () => { if (this.selectView === 'holes') { this.selectView = 'courses'; this.buildSelect(); } else this.openTitle(); });
+    tap('bSelBack', () => { if (this.selectView === 'holes') { this.selectView = 'courses'; this.buildSelect(); } else this.openCounter(); });
     tap('bSelRes', () => this.openResults()); tap('bSelSet', () => this.openSettings());
-    tap('bGear', () => this.openSettings()); tap('bMenu', () => { if (this.isRun()) this.openTitle(); else this.openSelect(); });
+    tap('bGear', () => this.openSettings()); tap('bMenu', () => { if (this.isRun()) this.openCounter({ leave: true }); else this.openSelect(); });
     document.querySelectorAll('.gamepick').forEach((btn) => btn.addEventListener('click', () => { this.audio.ui(); this.pickGame(btn.dataset.game); }));
     document.querySelectorAll('.mode').forEach(btn => btn.addEventListener('click', () => { if (btn.disabled) return; this.audio.ui(); this.setMode(btn.dataset.mode); if (this.screen === 'select') this.buildSelect(); }));
     tap('hudinfo', () => {
@@ -907,9 +1014,10 @@ export class Game {
       else this.startHole(this.hole + 1, { kind });
     });
     tap('bReplay', () => { if (!this.isRun()) this.startHole(this.hole, { intro: false, kind: this.rulesKind }); });
-    tap('bToSel', () => { if (this.isRun()) this.openTitle(); else this.openSelect(); });
+    tap('bToSel', () => { if (this.isRun()) this.openCounter({ leave: true }); else this.openSelect(); });
     tap('bRunAgain', () => { $('runend').classList.remove('on'); this.run = { active: true, shots: 0 }; Save.hardcoreBumpRun(); this.startHole(1, { kind: 'run' }); });
-    tap('bRunTitle', () => this.openTitle());
+    tap('bRunTitle', () => this.openCounter());
+    tap('bRCounter', () => this.openCounter());
     tap('bRSel', () => this.openSelect());
     tap('bRAgain', () => {
       if (this.mode.kind === 'stroke') { Save.newRound(); this.rerollGather(); this.startHole(1, { kind: 'stroke' }); }
@@ -917,7 +1025,8 @@ export class Game {
     });
     let armed = false; const rr = (id) => { const el = $(id); el.addEventListener('click', () => { if (!armed) { armed = true; el.textContent = 'Tap again to confirm'; setTimeout(() => { armed = false; el.textContent = 'Reset progress'; }, 2500); return; } armed = false; el.textContent = 'Reset progress'; Save.resetProgress(); this.toast('Progress reset'); this.syncSettings(); if (this.screen === 'results') this.openResults(); if (this.screen === 'select') this.buildSelect(); if (this.screen === 'hud') this.openSelect(); }); };
     rr('bResetProg'); rr('bRReset');
-    tap('bSetClose', () => { $('settings').classList.remove('on'); if (this.screen === 'select') this.buildSelect(); });
+    tap('bSetClose', () => { $('settings').classList.remove('on'); if (this.screen === 'select') this.buildSelect(); if (this.screen === 'counter') paintCounter(this); });
+    bindCounter(this);
     this.paintModes();
     document.querySelectorAll('#settings .tg').forEach(t => t.addEventListener('click', () => {
       const k = t.dataset.k; Save.set(k, !Save.settings[k]); this.syncSettings();
@@ -939,7 +1048,12 @@ export class Game {
     const cv = $('gl'); this.ptrs = new Map(); this.pinch = null;
     const prevent = (e) => e.preventDefault();
     ['gesturestart', 'gesturechange', 'gestureend', 'contextmenu', 'dblclick'].forEach(ev => document.addEventListener(ev, prevent, { passive: false }));
-    document.addEventListener('touchmove', prevent, { passive: false }); document.addEventListener('touchstart', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+    document.addEventListener('touchmove', (e) => {
+      const t = e.target;
+      if (t && t.closest && t.closest('#counter, #results, #bag, #shop, #settings, #select')) return;
+      e.preventDefault();
+    }, { passive: false });
+    document.addEventListener('touchstart', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
     cv.addEventListener('pointerdown', (e) => this.onDown(e)); cv.addEventListener('pointermove', (e) => this.onMove(e));
     cv.addEventListener('pointerup', (e) => this.onUp(e)); cv.addEventListener('pointercancel', (e) => this.onUp(e, true));
     cv.addEventListener('wheel', (e) => { e.preventDefault(); this.rig.zoom(e.deltaY > 0 ? 1.08 : 0.92); }, { passive: false });
@@ -1268,48 +1382,5 @@ export class Game {
     }
   }
 
-  // ---------------------------------------------------------------- debug / test hooks
-  api() {
-    const self = this;
-    const clockTick = (o) => (o && o.t !== undefined ? o.t : undefined);
-    return {
-      state() {
-        const sv = Save.ch(self.hole || 1);
-        return { screen: self.screen, state: self.state, hole: self.hole, attempts: self.attempts, outcome: self.sim && self.sim.outcome, reason: self.sim && self.sim.reason,
-          ball: { x: self.ballCur.x, y: self.ballCur.y, z: self.ballCur.z }, stars: sv.stars, best: sv.best, cleared: Save.all().map(c => c.cleared), starsAll: Save.all().map(c => c.stars), bestAll: Save.all().map(c => c.best),
-          totals: Save.totals(), webgl: !!self.renderer.getContext(), clock: self.sim && self.sim.clock, last: self.lastShot, ready: true };
-      },
-      async loadHole(n, o = {}) { await self.startHole(n, { intro: !!o.intro, kind: o.kind || 'challenge' }); if (!o.intro) { self.hideBanner(); } return self.state; },
-      /** Fire the one shot; resolves with 'make' | 'miss-rest' | 'miss-oob'. Default runs the physics instantly (turbo); {realtime:true} waits for real-time play. */
-      shoot(yaw, power, o = {}) {
-        return new Promise((res) => {
-          if (self.state === 'intro') self.endIntro();
-          if (self.state !== 'aim') self.retry();
-          if (!self.fire(yaw, power, { t: clockTick(o) })) { res('blocked'); return; }
-          self.shotWaiters.push(res);
-          if (!o.realtime) { let g = 0; while (self.state === 'rolling' && g++ < 120 * 60) self.physTick(); }
-        });
-      },
-      /** Pure headless simulation on a fresh world (does not touch game state). */
-      simulate(n, yaw, power, t = 0) {
-        const s = new Sim(RAPIER); const def = buildHole(n); def.id = n; s.clock = t; s.build(def); s.shoot(yaw, power); const r = s.run(); return { outcome: r.outcome, reason: r.reason, x: r.x, y: r.y, z: r.z, ticks: r.ticks };
-      },
-      holeInfo(n) { const d = buildHole(n); return { n, title: d.title, pete: d.pete, tee: d.tee, cup: d.cup, killY: d.killY, water: d.water, kins: d.kins.map(k => ({ name: k.name, motion: k.motion })), pieces: d.pieces.length, ringRadii: d.ringRadii, solution: SOL[n] || null }; },
-      solution(n) { const s = SOL[n]; return s ? { yaw: s.yaw, power: s.power, t: s.t || 0 } : null; },
-      unlockAll() { Save.set('unlockAll', true); self.syncSettings(); if (self.screen === 'select') self.buildSelect(); return true; },
-      recordNormal(n, strokes) { Save.use(self.courseId); return Save.recordNormal(n, strokes); },
-      finishRound() { for (let n = 1; n <= HOLE_COUNT; n++) { const c = Save.ch(n); if (!c.cleared) Save.recordMake(n, 1); } self.openResults(); return Save.totals(); },
-      resetProgress() { Save.resetProgress(); return true; },
-      openSelect() { self.openSelect(); }, openResults() { self.openResults(); }, openTitle() { self.openTitle(); },
-      /** Close the hole clue immediately. Tests call this instead of waiting for an auto-hide. */
-      dismissIntro() { self.endIntro(); return self.state; },
-      retry() { self.retry(); },
-      fps() { return Math.round(self.fpsAvg); },
-      camera() { return { x: self.camera.position.x, y: self.camera.position.y, z: self.camera.position.z, yaw: self.rig.yaw }; },
-      rig() { return self.rig; },
-      screenOfBall() { return self.ballScreen(); },
-      debugCam(px, py, pz, lx, ly, lz) { self.rig.override = (cam) => { cam.position.set(px, py, pz); cam.lookAt(lx, ly, lz); }; },
-      clearDebugCam() { self.rig.override = null; },
-    };
-  }
 }
+
