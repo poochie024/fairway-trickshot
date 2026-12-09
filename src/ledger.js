@@ -1,7 +1,7 @@
 // Local account, round transcripts, and a queue. The game stays playable when the
 // scorebook cannot be reached. Existing progress keys are never overwritten.
 import { setGatherRng } from './gather.js';
-import { attemptSeed, isUuid, localDay, mulberry32, randomSeed, roadsideName, RULES, uid } from './model.js';
+import { attemptSeed, isUuid, localDay, mulberry32, par3Playable, randomSeed, roadsideName, RULES, uid } from './model.js';
 import { scoreRound } from './score.js';
 
 const KEY = 'fairway.ledger.v1';
@@ -243,6 +243,8 @@ export const Ledger = {
   },
   account: () => state.account,
   memberPreview: () => !!(state.account && state.account.memberPreview),
+  /** Open for everyone until PAR3_MEMBERS_ONLY is flipped. Preview never unlocks it before that. */
+  par3Playable() { return par3Playable(this.memberPreview()); },
   setMemberPreview(on) {
     ensureAccount();
     state.account.memberPreview = !!on;

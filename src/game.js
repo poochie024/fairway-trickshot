@@ -218,8 +218,8 @@ export class Game {
     }
   }
   pickGame(which) {
-    if (which === 'par3' && !Ledger.memberPreview()) {
-      this.toast("Par 3 stays locked. Hold up the preview card on the counter.");
+    if (which === 'par3' && !Ledger.par3Playable()) {
+      this.toast('Par 3 is members-only right now.');
       this.paintModes();
       return;
     }
@@ -230,8 +230,8 @@ export class Game {
   }
   async startHole(n, { intro = true, kind = null, force = false } = {}) {
     if (kind) this.rulesKind = kind;
-    if (this.isStroke() && !force && !Ledger.memberPreview()) {
-      this.toast("Par 3 is the members' nine.");
+    if (this.isStroke() && !force && !Ledger.par3Playable()) {
+      this.toast('Par 3 is members-only right now.');
       this.openCounter();
       return;
     }
@@ -596,8 +596,8 @@ export class Game {
     }).catch(() => {});
   }
   async playOfficial(courseId, modeId) {
-    if (modeId === 'normal' && !Ledger.memberPreview()) {
-      this.toast("Par 3 is locked. Hold up the preview card.");
+    if (modeId === 'normal' && !Ledger.par3Playable()) {
+      this.toast('Par 3 is members-only right now.');
       return;
     }
     this.setMode(modeId);

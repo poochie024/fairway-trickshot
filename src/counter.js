@@ -1,6 +1,7 @@
 // Pete's Front Counter. Reads the local ledger and the course save. Does not start a round by itself.
 import { COURSES } from './courses.js';
 import { Ledger } from './ledger.js';
+import { PAR3_MEMBERS_ONLY } from './model.js';
 import { Save } from './save.js';
 import { GATHER } from './gather.js';
 import { GatherSave } from './gatherSave.js';
@@ -98,11 +99,15 @@ export function paintCounter(game) {
         <small>${esc(c.blurb)}</small>
       </button>`;
     }).join('');
+    const parGate = Ledger.par3Playable();
     const parCourses = COURSES.map((c) => {
-      const open = member && Save.isCourseUnlocked(c.id, 'normal');
+      const trackOpen = Save.isCourseUnlocked(c.id, 'normal');
+      const open = parGate && trackOpen;
+      const tag = !parGate ? 'Members · ' : trackOpen ? '' : 'Locked · ';
+      const note = !parGate ? 'Closed to non-members.' : esc(c.blurb);
       return `<button type="button" class="fc-course" data-course="${c.id}" data-track="par3" ${open ? '' : 'disabled'}>
-        <b>${open ? '' : 'Members · '}${esc(c.name)}</b>
-        <small>${member ? esc(c.blurb) : 'Visible. Locked until membership.'}</small>
+        <b>${tag}${esc(c.name)}</b>
+        <small>${note}</small>
       </button>`;
     }).join('');
     play.innerHTML = `
@@ -116,15 +121,17 @@ export function paintCounter(game) {
         <div class="fc-courses">${trickCourses}</div>
         <button type="button" class="btn gold" id="fcPlayTrick">Play this nine</button>
       </section>
-      <section class="fc-panel fc-par ${member ? 'member' : 'locked'}">
-        <div class="fc-sign shut">Par 3 · members</div>
-        <p class="fc-blurb">${member ? 'Preview card is up. This is not a real membership.' : 'The members\' nine. Gathering, the bag, and the shop live here. Your old card is still in the drawer.'}</p>
+      <section class="fc-panel fc-par ${parGate ? 'open' : 'locked'}">
+        <div class="fc-sign ${parGate ? 'par' : 'shut'}">${parGate ? 'Par 3 · open' : 'Par 3 · members'}</div>
+        <p class="fc-blurb">${parGate
+          ? 'Free for everyone until the mint. Strokes, gathering, the bag, the shop, and a chest. Pete is keeping the card.'
+          : 'Closed to non-members ahead of the mint. The preview card below is only a way in for testing.'}</p>
         <div class="fc-courses">${parCourses}</div>
-        <button type="button" class="btn teal" id="fcPlayPar" ${member ? '' : 'disabled'}>Play par 3</button>
-        <button type="button" class="fc-preview" id="fcPreview" aria-pressed="${member ? 'true' : 'false'}">
+        <button type="button" class="btn teal" id="fcPlayPar" ${parGate ? '' : 'disabled'}>Play par 3</button>
+        ${PAR3_MEMBERS_ONLY ? `<button type="button" class="fc-preview" id="fcPreview" aria-pressed="${member ? 'true' : 'false'}">
           ${member ? 'Preview card is up · put it away' : 'Hold up a member card (preview)'}
         </button>
-        <p class="fc-note">Membership is not live. The switch only previews the member window.</p>
+        <p class="fc-note">Membership is not live. This preview is the test door while Par 3 is members-only.</p>` : '<p class="fc-note">Open to every player. The members-only switch stays off until just before the mint.</p>'}
       </section>`;
     let course = Save.courseId || 'training';
     if (!Save.isCourseUnlocked(course, 'hard')) course = 'training';
@@ -149,7 +156,7 @@ export function paintCounter(game) {
     const go = $('fcPlayTrick');
     if (go) go.addEventListener('click', () => { if (mode === 'normal') mode = 'hard'; game.playOfficial(course, mode); });
     const par = $('fcPlayPar');
-    if (par) par.addEventListener('click', () => { if (member) game.playOfficial(course, 'normal'); });
+    if (par) par.addEventListener('click', () => { if (Ledger.par3Playable()) game.playOfficial(course, 'normal'); });
     const preview = $('fcPreview');
     if (preview) preview.addEventListener('click', () => { Ledger.setMemberPreview(!Ledger.memberPreview()); paintCounter(game); });
   }
@@ -195,7 +202,11 @@ export function paintCounter(game) {
         <button type="button" class="fc-laterbtn" id="fcWallet" disabled>Link a wallet · later</button>
         <p>Play and the scorebook do not need a wallet. ${account.wallet && account.wallet.linked ? 'Linked.' : 'Not linked.'}</p>
         <div class="fc-tag ${member ? 'on' : ''}">${member ? 'MEMBER · PREVIEW' : 'Member tag · after the mint'}</div>
+        ${PAR3_MEMBERS_ONLY ? '' : `<button type="button" class="fc-laterbtn" id="fcTagPreview">${member ? 'Hide the member tag preview' : 'Preview the member tag'}</button>
+        <p>Tag preview only. It does not open or close Par 3.</p>`}
       </div>`;
+    const tag = $('fcTagPreview');
+    if (tag) tag.addEventListener('click', () => { Ledger.setMemberPreview(!Ledger.memberPreview()); paintCounter(game); });
   }
 
   const sync = $('fcSync');

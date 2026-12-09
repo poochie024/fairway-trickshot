@@ -6,6 +6,17 @@ export const HOLE_COUNT = 9;
 export const COURSE_IDS = ['training', 'course2', 'course3'];
 export const MODE_IDS = ['hard', 'hardcore', 'normal'];
 
+/**
+ * Par 3 stays open to everyone until shortly before the Jan 13 mint.
+ * Set this to true to close it to non-members. The member-card preview
+ * is only a way through after that switch is on. It does not gate play while this is false.
+ */
+export const PAR3_MEMBERS_ONLY = false;
+
+export function par3Playable(memberPreview = false) {
+  return !PAR3_MEMBERS_ONLY || !!memberPreview;
+}
+
 export function mulberry32(seed) {
   let a = seed >>> 0;
   return function rnd() {

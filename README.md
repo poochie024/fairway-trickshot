@@ -3,7 +3,7 @@
 A mobile-first 3D mini-golf game (Three.js + Rapier). Three courses, nine holes each. Two tracks:
 
 - **Trick Shot** is free. **Retry** means a miss lets you try the hole again (score is attempts, with stars). **Hardcore** is one miss and the run is over.
-- **Par 3** is stroke play with a 6-stroke cap, gathering, a bag, Pete's shop, and a daily chest. On the Front Counter it is visible and locked until membership. A **preview card** on the counter opens it for testing. That preview is not a real membership.
+- **Par 3** is stroke play with a 6-stroke cap, gathering, a bag, Pete's shop, and a daily chest. It is open to everyone until shortly before the Jan 13 mint. `PAR3_MEMBERS_ONLY` in `src/model.js` is the one switch that closes it to non-members. It defaults to `false`. The member-card preview only becomes a way in after that switch is on. It does not unlock Par 3 while the switch is off.
 
 The player lands on **Pete's Front Counter** and comes back there after a round. Progress still lives in `localStorage` (`fairway.trickshot.v1` and `fairway.gathering.v1`). Those keys are not wiped or rewritten when a cloud copy arrives.
 
@@ -14,7 +14,7 @@ Static site. From this folder:
 
 Open http://localhost:8000/ . Portrait phone is the layout that matters.
 
-Useful URLs: `?course=1` (Training), `?course=2`, `?course=3` (or `course2` / `course3`), `?mode=hard|hardcore|normal`, `?hole=4`, `?member=1` (preview the member window), `?api=http://127.0.0.1:8787` (scorebook), `?api=off` (stay on this phone).
+Useful URLs: `?course=1` (Training), `?course=2`, `?course=3` (or `course2` / `course3`), `?mode=hard|hardcore|normal`, `?hole=4`, `?member=1` (preview the member tag; it does not gate Par 3), `?api=http://127.0.0.1:8787` (scorebook), `?api=off` (stay on this phone).
 
 `?unlock=all` and `window.__fairway` are **not** in the public page. Open `dev.html` for the internal build (course-aware `shoot`, `simulate`, `solution`, and the unlock toggle). The public deploy is `dist/`, built with `node tools/build-public.mjs`. It omits `dev.html`, `src/internal.js`, and `src/solutions*.js`.
 
@@ -60,7 +60,7 @@ GitHub Free only serves Pages from a **public** repo. Making `poochie024/fairway
 
 Repo visibility was not changed. Nothing was deployed. Pinata and on-chain SVG belong to the later NFT art pipeline; they are not in this slice. A real wallet link, mint, and payments are not in this slice either. The counter leaves a disabled wallet slot and a member-tag spot for after the mint.
 
-What is stubbed: tournament rules (the entry sheet is real, the rules are not), membership (preview switch only), wallet link, and in-worker replay until a paid CPU budget exists. The local scorebook runs the replay today.
+What is stubbed: tournament rules (the entry sheet is real, the rules are not), real membership (the tag preview is display-only while Par 3 is open), wallet link, and in-worker replay until a paid CPU budget exists. The local scorebook runs the replay today. Par 3, gathering, the bag, the shop, and chests write the same analytics batch as trick shot.
 
 ## Controls (touch first, mouse works too)
 - Drag back from the ball (slingshot) and release to shoot; pull length = power.
