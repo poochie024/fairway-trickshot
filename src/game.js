@@ -12,7 +12,7 @@ import { Save } from './save.js';
 import { modeById, STROKE_CAP, PAR, scoreName } from './modes.js';
 import { MATERIALS, GATHER } from './gather.js';
 import { GatherSave } from './gatherSave.js';
-import { headingDir, ridingPoint } from './geom.js';
+import { headingDir, ridingPoint, windArrowDegrees } from './geom.js';
 import { Ledger } from './ledger.js';
 import { paintSeed } from './attempt.js';
 import { bindCounter, paintCounter } from './counter.js';
@@ -486,6 +486,7 @@ export class Game {
   reseedStroke() {
     const seed = Ledger.attemptSeed(this.hole, this.shotOrdinal());
     if (seed == null || !this.def) return;
+    // tee: false keeps this hole's wind. Phase may still move.
     paintSeed(this.def, seed, { tee: false });
     if (this.sim) this.sim.setClock(this.sim.clock);
   }
@@ -641,11 +642,12 @@ export class Game {
     el.style.display = show ? 'block' : 'none';
     if (!show) return;
     const cam = this.camera;
-    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
-    const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
-    const dir = new THREE.Vector3(w.x, 0, w.z);
-    const x = dir.dot(right), y = dir.dot(up);
-    const ang = Math.atan2(y, x) * 180 / Math.PI;
+    cam.updateMatrixWorld();
+    const right = this._windRight || (this._windRight = new THREE.Vector3());
+    const up = this._windUp || (this._windUp = new THREE.Vector3());
+    right.setFromMatrixColumn(cam.matrixWorld, 0);
+    up.setFromMatrixColumn(cam.matrixWorld, 1);
+    const ang = windArrowDegrees(right, up, w);
     const arrow = $('windarrow');
     if (arrow) arrow.style.transform = `rotate(${ang}deg)`;
   }

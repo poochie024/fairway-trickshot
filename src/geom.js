@@ -1,5 +1,17 @@
 // Pure-math geometry helpers shared by physics and rendering.
 export function headingDir(yaw) { return [Math.sin(yaw), -Math.cos(yaw)]; }
+
+/**
+ * CSS degrees for a right-pointing glyph (→) so it points with `wind`.
+ * `right` and `up` are the camera's world axes. CSS Y grows downward, so the
+ * camera-up component is negated. 0° points screen-right, -90° points screen-up.
+ */
+export function windArrowDegrees(right, up, wind) {
+  const wx = wind.x || 0, wy = wind.y || 0, wz = wind.z || 0;
+  const x = wx * right.x + wy * right.y + wz * right.z;
+  const y = wx * up.x + wy * up.y + wz * up.z;
+  return Math.atan2(-y, x) * 180 / Math.PI;
+}
 export function yawTo(fromX, fromZ, toX, toZ) { return Math.atan2(toX - fromX, -(toZ - fromZ)); }
 
 /** Ramp: profile [[s,h],...] along local -Z (s = distance forward), width w. Local origin = start, y = base height. */

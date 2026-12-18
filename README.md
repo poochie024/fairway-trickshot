@@ -23,12 +23,14 @@ A finished trick-shot or par-3 card stores every shot as `yaw`, `power`, and the
 
 Physics, checked against the code: the sim steps at a fixed 120 Hz (`DT` in `src/consts.js`). Moving obstacles are `kinPose`, a pure function of phase and the clock. Each trick-shot attempt builds a fresh world (`Sim.build` from `resetBall` / `loadView`). Nothing in `src/sim.js` calls `Math.random`.
 
-The round seed comes from the scorebook before the first shot. Each attempt derives its own seed (`attemptSeed`) and shifts **tee**, **wind**, and **obstacle phase**. Recorded heroes in `solutions*.js` are for the authored holes. They do not replay on a stamped card. If the scorebook can't be reached, play continues on a local seed and the card stays on the phone, unverified. A wallet is not required.
+The round seed comes from the scorebook before the first shot. Each attempt derives its own seed (`attemptSeed`) and shifts **tee**, **wind**, and **obstacle phase**. On a Par 3 hole the wind is set with the first stroke and held for the rest of that hole; later strokes still move obstacle phase. Wind accelerates the ball only while it is in the air, so a grounded roll is not bent or reversed. Recorded heroes in `solutions*.js` are for the authored holes. They do not replay on a stamped card. If the scorebook can't be reached, play continues on a local seed and the card stays on the phone, unverified. A wallet is not required.
 
 Verify locally (this is the check that actually runs):
 
-    node tools/verify-demo.mjs
+    npm test
     OWNER_TOKEN='choose-a-long-secret' node tools/scorebook.mjs
+
+`npm test` runs the wind and replay tests, `node tools/solve.mjs --verify`, and `node tools/verify-demo.mjs`.
 
 The scorebook listens on http://127.0.0.1:8787 . The owner book is http://127.0.0.1:8787/owner . It is not linked from the game, and `dist/` does not contain it.
 
@@ -41,10 +43,10 @@ One dashboard load is three indexed queries, capped at 100 accounts, 400 rounds 
 
 `tools/solve.mjs --verify` replays the authored heroes for all three courses (no seed). `tools/rate.mjs` and `tools/box.mjs` are the make-rate and window probes. `tools/solve2.mjs` and `tools/solve3.mjs` are the older course searches.
 
-### Why the free Cloudflare Worker does not run the replay
-Workers Free allows **10ms of CPU** per request. A training-hole replay measures about **16–32ms** after warmup (the first call in a process was ~118ms). Snapshot restore alone was ~8ms, so chopping a shot into chunks does not fit either. Turning replay on inside the Worker needs **Workers Paid**, which is **$5 USD per month** minimum. This slice does not enable that, and it does not spend anything.
+### Server replay
+Workers Paid is on ($5 USD per month). `/v1/health` reports `replay: true`, and `/v1/sync` replays the card with `src/sim.js` before it stores a verified or rejected result. A training-hole replay measures about **16–32ms** of CPU after warmup (the first call in a process was ~118ms). That does not fit Workers Free, which allows **10ms** of CPU and returns error 1102. Do not deploy this build onto a Free plan.
 
-The Worker + D1 path is still the data layer: anonymous account id, the issued seed, the shot list, cloud save of the two local keys, and **one analytics batch per sync** (session, holes reached, makes, misses, mode, quit, economy). Not one row per shot. If D1 returns a daily-limit error, the client keeps the card locally and retries later. Play does not stop.
+The Worker + D1 path is the data layer too: anonymous account id, the issued seed, the shot list, cloud save of the two local keys, and **one analytics batch per sync** (session, holes reached, makes, misses, mode, quit, economy). Not one row per shot. If D1 returns a daily-limit error, the client keeps the card locally and retries later. Play does not stop.
 
 | | Free tier (do not exceed on purpose) |
 |---|---|
@@ -57,9 +59,9 @@ Since 1 Sep 2026, D1 **fails the query** when the daily cap is hit.
 GitHub Free only serves Pages from a **public** repo. Making `poochie024/fairway-trickshot` private before the new host is live takes the current site down. Do this in order. Do not skip ahead.
 
 1. Review and merge this PR only when the live site is allowed to change. Merging runs the Pages workflow, which now publishes `dist/` (the public build) rather than the whole repo.
-2. Create a free Cloudflare account if you don't have one. Do not add a paid plan.
-3. `npx wrangler login` (free).
-4. `npx wrangler d1 create fairway-scorebook` (free tier). Copy the database id into `wrangler.toml`, replacing the placeholder. Do not create extra databases.
+2. Use the Cloudflare account that already has Workers Paid. Replay does not run on the free CPU cap.
+3. `npx wrangler login`.
+4. The production D1 database id is already in `wrangler.toml` (`fairway-scorebook`). Do not create another database.
 5. `npx wrangler d1 execute fairway-scorebook --remote --file=worker/schema.sql`
 6. `node tools/build-public.mjs`
 7. `npx wrangler pages deploy dist --project-name fairway-trickshot` — this is the **free** `*.pages.dev` host. Not deployed by this PR. Do not attach a custom domain (leave the pages.dev subdomain).
@@ -69,7 +71,7 @@ GitHub Free only serves Pages from a **public** repo. Making `poochie024/fairway
 
 Repo visibility was not changed. Nothing was deployed. Pinata and on-chain SVG belong to the later NFT art pipeline; they are not in this slice. A real wallet link, mint, and payments are not in this slice either. The counter leaves a disabled wallet slot and a member-tag spot for after the mint.
 
-What is stubbed: tournament rules (the entry sheet is real, the rules are not), real membership (the tag preview is display-only while Par 3 is open), wallet link, and in-worker replay until a paid CPU budget exists. The local scorebook runs the replay today. Par 3, gathering, the bag, the shop, and chests write the same analytics batch as trick shot.
+What is stubbed: tournament rules (the entry sheet is real, the rules are not), real membership (the tag preview is display-only while Par 3 is open), and wallet link. In-worker replay is wired (`replay: true` on `/v1/health`). Par 3, gathering, the bag, the shop, and chests write the same analytics batch as trick shot.
 
 ## Controls (touch first, mouse works too)
 - Drag back from the ball (slingshot) and release to shoot; pull length = power.
@@ -84,7 +86,7 @@ What is stubbed: tournament rules (the entry sheet is real, the rules are not), 
 - `src/attempt.js`, `replay.js`, `verify.js`, `score.js`, `ledger.js`, `scorebook.js`, `counter.js` – seeds, replay, the local account, and the Front Counter.
 - `src/gather.js`, `gatherSave.js` – gathering, bag, shop, chests. Numbers are unchanged.
 - `src/view.js`, `materials.js`, `camrig.js`, `fx.js`, `audio.js`, `save.js`, `game.js`, `main.js` – rendering and the state machine.
-- `functions/v1/` – Cloudflare Pages functions (D1). `worker/schema.sql` – the tables. `wrangler.toml` – Pages + D1 binding (placeholder database id).
+- `functions/v1/` – Cloudflare Pages functions (D1). `functions/_lib/replay.js` turns replay on for `/v1/health` and `/v1/sync`. `worker/schema.sql` – the tables. `wrangler.toml` – Pages + the production D1 binding. No secrets in that file.
 - `vendor/` three.js r187 and Rapier 0.21; `assets/` textures and HDRI.
 - `tools/solve.mjs`, `solve2.mjs`, `solve3.mjs`, `box.mjs`, `rate.mjs`, `verify-demo.mjs`, `scorebook.mjs`, `build-public.mjs`.
 

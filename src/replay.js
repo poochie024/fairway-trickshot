@@ -1,7 +1,8 @@
 // Replay a round with the same sim the game uses.
 // Trick shots and hardcore rebuild a fresh world per attempt (resetBall does that live).
 // Par 3 keeps one world per hole and plays the lie forward, matching place().
-// Obstacles are a pure function of (phase + clock). Wind is a constant on the def.
+// Obstacles are a pure function of (phase + clock). Wind is painted with the
+// first stroke of a hole and then left alone, matching paintSeed(..., { tee: false }).
 import { Sim } from './sim.js';
 import { buildCourseHole } from './courses.js';
 import { BALL_R, DT } from './consts.js';

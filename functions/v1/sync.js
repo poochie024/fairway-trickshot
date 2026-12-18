@@ -1,7 +1,8 @@
-// Pages Function. Storage only. Do not import src/verify.js here: that pulls
-// Rapier into the worker, and the free plan will kill the request (error 1102).
+// Pages Function. Stores the card and replays it with the same sim as the game.
+// Requires Workers Paid: a hole replay is about 16–32ms of CPU.
 import { handle } from '../../src/scorebook.js';
+import { verify } from '../_lib/replay.js';
 
 export function onRequest(context) {
-  return handle(context.request, context.env && context.env.DB);
+  return handle(context.request, context.env && context.env.DB, { verify });
 }

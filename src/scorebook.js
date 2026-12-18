@@ -1,5 +1,6 @@
-// Scorebook HTTP API. No physics import: the worker stays inside the free CPU cap.
-// Pass opts.verify (from src/verify.js) only where a replay is allowed to run.
+// Scorebook HTTP API. This file does not import physics. The Pages Functions
+// pass opts.verify (functions/_lib/replay.js) now that Workers Paid is on.
+// Without opts.verify, a finish is stored as pending.
 import { COURSE_IDS, isUuid, MODE_IDS, RULES } from './model.js';
 import { ownerReport } from './owner-report.js';
 import { OWNER_PAGE } from './owner-page.js';
