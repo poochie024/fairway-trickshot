@@ -6,7 +6,10 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#1f5f3a">
-<title>Pete's Roadside Putt-Putt — Trick Shots</title>
+<title>Pete's Roadside Putt-Putt</title>
+<script>
+  try { if (sessionStorage.getItem('fairway.internal') === '1') window.__FAIRWAY_INTERNAL__ = true; } catch (e) {}
+</script>
 <link rel="icon" href="data:,">
 <style>
 :root{--red:#d7352b;--cream:#fff3d0;--teal:#1d8c86;--ink:#2a1a10;--gold:#ffc83d;--green:#3fbf5a;
@@ -86,7 +89,67 @@ h1,h2,h3{margin:0;font-weight:900;letter-spacing:.02em}
 #windarrow{display:inline-block;margin-right:6px}
 #nodelegend{position:absolute;left:10px;bottom:calc(var(--sab) + 78px);display:none;z-index:6;font-size:11px;font-weight:800;line-height:1.45;
   background:rgba(20,12,6,.78);border:2px solid var(--gold);border-radius:12px;padding:6px 8px}
-#bagbtn{font-size:13px;width:auto;min-width:46px;padding:0 8px;border-radius:16px}
+#bagbtn{font-size:11px;width:auto;min-width:52px;height:auto;min-height:46px;padding:4px 8px;border-radius:16px;flex-direction:column;line-height:1.05;gap:1px}
+#bagbtn small{font-size:10px;font-weight:800;letter-spacing:0}
+#counter{overflow:auto;justify-content:flex-start;align-items:center;touch-action:pan-y;-webkit-overflow-scrolling:touch;
+  background:radial-gradient(circle at 50% 0%,#6a4a2a 0%,#2a1a10 42%,#140e09 100%)}
+#counter,#counter *{user-select:auto}
+.fc{width:min(100%,460px);display:flex;flex-direction:column;gap:14px;padding:4px 2px 28px}
+.fc-marquee{border:2px solid #c9a15b;border-radius:999px;background:#1a100a;color:var(--gold);font-weight:900;letter-spacing:.12em;font-size:11px;padding:7px 12px;text-align:center}
+.fc-window{background:linear-gradient(#8a5a32,#5c3a1e);border:8px solid #3a2414;border-radius:18px;padding:10px;box-shadow:inset 0 0 0 3px #c9a15b,0 10px 24px rgba(0,0,0,.35)}
+.fc-card{background:repeating-linear-gradient(#fff8e6,#fff8e6 27px,#f3e2bf 28px);color:#2a1a10;border-radius:8px;padding:14px 14px 16px;position:relative;box-shadow:0 1px 0 rgba(255,255,255,.6) inset}
+.fc-kicker{font-size:11px;letter-spacing:.16em;font-weight:900;color:#8a3b12}
+.fc-name{display:block;font-size:12px;font-weight:800;margin-top:6px}
+.fc-name input{display:block;width:100%;margin-top:4px;font:inherit;font-size:22px;font-weight:900;color:#2a1a10;background:transparent;border:0;border-bottom:2px dashed #8a3b12;padding:2px 0 4px;border-radius:0}
+.fc-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.fc-stats div{background:rgba(255,255,255,.45);border:1px solid rgba(90,50,20,.25);border-radius:8px;padding:6px 8px;text-align:center}
+.fc-stats b{display:block;font-size:20px;color:#8a1f18}
+.fc-stats span,.fc-line,.fc-note,.fc-blurb,.fc-allow{font-size:13px;font-weight:700;line-height:1.35}
+.fc-line{margin:4px 0}
+.fc-stamp{display:inline-block;margin-top:8px;border:4px solid #c5161d;color:#c5161d;font-weight:900;letter-spacing:.08em;padding:6px 8px;transform:rotate(-6deg);border-radius:6px;background:rgba(255,248,230,.55);font-size:14px}
+.fc-stamp.yes{border-color:#1d6b32;color:#1d6b32}
+.fc-allow{margin:8px 0 0}
+.fc-panel .btn{width:100%}
+.fc-panel .btn:disabled{opacity:.4;filter:grayscale(.85);box-shadow:none}
+.fc-course,.fc-mode,.fc-preview{touch-action:manipulation}
+.fc-panel{background:linear-gradient(180deg,rgba(40,24,12,.92),rgba(22,12,8,.94));border:3px solid var(--gold);border-radius:18px;padding:12px}
+.fc-sign{display:inline-block;font-weight:900;letter-spacing:.08em;font-size:13px;padding:3px 8px;border-radius:6px;margin-bottom:6px}
+.fc-sign.open{background:#d7352b;color:#fff}
+.fc-sign.par{background:#1d8c86;color:#fff}
+.fc-sign.shut{background:#4a3a28;color:#e7d7b0}
+.fc-modes,.fc-courses{display:flex;flex-direction:column;gap:8px;margin:8px 0}
+.fc-mode,.fc-course{appearance:none;text-align:left;font:inherit;font-weight:900;color:var(--cream);background:rgba(20,12,6,.72);border:2px solid rgba(255,200,61,.75);border-radius:12px;padding:8px 10px}
+.fc-mode{display:inline-block;width:auto}
+.fc-modes{flex-direction:row}
+.fc-mode{flex:1;text-align:center}
+.fc-mode.on,.fc-course.on{background:linear-gradient(#ef5a3c,var(--red));border-color:#fff}
+.fc-course small{display:block;font-weight:700;opacity:.8;font-size:12px;margin-top:2px}
+.fc-course:disabled{opacity:.55}
+.fc-par.locked{position:relative}
+.fc-par.locked .fc-courses,.fc-par.locked #fcPlayPar{filter:grayscale(.4)}
+.fc-preview{appearance:none;width:100%;margin-top:8px;font:inherit;font-weight:900;background:#fff3d0;color:#2a1a10;border:2px dashed #8a3b12;border-radius:12px;padding:10px}
+.fc-corkhead{font-weight:900;letter-spacing:.14em;font-size:12px;color:#3a2414;margin-bottom:6px}
+#fcCork{background:
+  radial-gradient(circle at 12% 20%,rgba(90,50,20,.35) 0 2px,transparent 3px),
+  radial-gradient(circle at 70% 40%,rgba(60,30,10,.28) 0 2px,transparent 3px),
+  radial-gradient(circle at 40% 80%,rgba(90,50,20,.3) 0 1px,transparent 2px),
+  #b5834a;border-radius:16px;padding:12px;box-shadow:inset 0 0 0 6px #8a5a32}
+.fc-pins{display:flex;flex-direction:column;gap:8px}
+.fc-pin,.fc-tourn,.fc-slip,.fc-later{background:#fff6d8;color:#2a1a10;border-radius:4px;padding:10px 12px;box-shadow:2px 3px 0 rgba(0,0,0,.25);position:relative}
+.fc-pin{transform:rotate(-0.6deg)}
+.fc-pin:nth-child(even){transform:rotate(0.7deg)}
+.fc-pin b,.fc-tourn b,.fc-slip b,.fc-later b{display:block;font-size:16px}
+.fc-pin span,.fc-tourn p,.fc-slip p,.fc-later p{font-size:13px;font-weight:700}
+.fc-pin::before,.fc-tourn::before{content:"";position:absolute;left:50%;top:-6px;width:12px;height:12px;border-radius:50%;background:#c5161d;box-shadow:0 0 0 3px #f2d6d4;transform:translateX(-50%)}
+.fc-tourn{margin-top:12px;background:#fff}
+.fc-slip{background:#f7f1e1;border:1px solid #c9b48a}
+.fc-later{background:#2a2118;color:#e7d7b0;border:2px dashed #8a6a3a}
+.fc-laterbtn{appearance:none;font:inherit;font-weight:900;background:transparent;color:#e7d7b0;border:2px solid #8a6a3a;border-radius:12px;padding:8px 10px;width:100%;margin:8px 0}
+.fc-tag{display:inline-block;margin-top:6px;padding:4px 8px;border-radius:8px;border:2px solid #8a6a3a;font-weight:900;letter-spacing:.06em;font-size:12px;opacity:.7}
+.fc-tag.on{background:var(--gold);color:#4a2a00;border-color:#4a2a00;opacity:1}
+.fc-links{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.fc-sync{font-size:12px;font-weight:800;text-align:center;opacity:.9;margin:0}
+#scoreNote{font-size:14px;font-weight:800;text-align:center;min-height:1.2em;margin:6px 0}
 #pickup{position:absolute;left:50%;top:28%;transform:translate(-50%,-50%);display:none;z-index:40;text-align:center;
   background:var(--cream);color:var(--ink);border:4px solid var(--ink);border-radius:18px;padding:16px 22px;font-weight:900;
   box-shadow:0 8px 0 rgba(0,0,0,.35);min-width:200px;font-size:18px}
@@ -183,6 +246,25 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
     <div id="loadmsg">Warming up the putters…</div>
   </section>
 
+  <section id="counter" class="screen">
+    <div class="fc">
+      <div class="fc-marquee">EXIT 42 · PETE'S FRONT COUNTER</div>
+      <div id="fcScore"></div>
+      <div id="fcPlay"></div>
+      <div id="fcCork"></div>
+      <div id="fcWait"></div>
+      <div id="fcMint"></div>
+      <div class="fc-links">
+        <button type="button" class="btn ghost small" id="fcBag">Bag</button>
+        <button type="button" class="btn ghost small" id="fcShop">Pete's Shop</button>
+        <button type="button" class="btn ghost small" id="fcResults">Scorecard</button>
+        <button type="button" class="btn ghost small" id="fcHoles">Hole board</button>
+        <button type="button" class="btn ghost small" id="fcSet">⚙</button>
+      </div>
+      <p id="fcSync" class="fc-sync"></p>
+    </div>
+  </section>
+
   <section id="title" class="screen">
     <div class="logo"><small>EXIT 42 · SINCE 1987</small>PETE'S<br>PUTT-PUTT<em>PAR 3 &amp; TRICK SHOT</em></div>
     <div class="stack">
@@ -228,7 +310,7 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
         <button class="ibtn" id="bGear" aria-label="Settings">⚙</button>
         <button class="ibtn" id="bMenu" aria-label="Challenges">☰</button>
         <button class="ibtn" id="bRecenter" aria-label="Recenter on hole">◎</button>
-        <button class="ibtn" id="bagbtn" aria-label="Bag">Bag</button>
+        <button class="ibtn" id="bagbtn" aria-label="Bag, 0 of 20">Bag<small>0/20</small></button>
       </div>
     </div>
     <div id="pipframe"><button type="button" id="piphide" aria-label="Hide timing view">✕</button><div id="piplabel">Timing</div></div>
@@ -260,19 +342,21 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
       <p id="runBest" style="font-size:16px;font-weight:800;color:var(--gold);margin:4px 0 14px"></p>
       <div class="stack" style="margin-top:8px">
         <button class="btn gold" id="bRunAgain" type="button">RESTART RUN</button>
-        <button class="btn ghost" id="bRunTitle" type="button">Title</button>
+        <button class="btn ghost" id="bRunTitle" type="button">Front Counter</button>
       </div>
     </div>
   </section>
 
   <section id="results" class="screen">
     <h2>PETE'S SCORECARD</h2>
+    <div id="scoreNote"></div>
     <div id="rtitle"></div>
     <div class="tot" id="rtot"></div>
     <table class="rt"><thead><tr><th>#</th><th>Challenge</th><th>Tries</th><th>Stars</th></tr></thead><tbody id="rbody"></tbody></table>
     <div class="row" style="margin:14px 0 8px">
+      <button class="btn gold small" id="bRCounter">Front Counter</button>
       <button class="btn teal small" id="bRSel">Courses</button>
-      <button class="btn gold small" id="bRAgain">Play again</button>
+      <button class="btn teal small" id="bRAgain">Play again</button>
       <button class="btn ghost small" id="bRReset">Reset progress</button>
     </div>
   </section>
@@ -313,7 +397,6 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
       <div class="set"><span>Vibration</span><div class="tg" data-k="haptics"></div></div>
       <div class="set"><span>Fly-over intros</span><div class="tg" data-k="intros"></div></div>
       <div class="set"><span>Timing preview</span><div class="tg" data-k="timingView"></div></div>
-      <div class="set"><span>Unlock all challenges</span><div class="tg" data-k="unlockAll"></div></div>
       <div class="row" style="margin-top:14px">
         <button class="btn ghost small" id="bResetProg">Reset progress</button>
         <button class="btn gold small" id="bSetClose">Done</button>

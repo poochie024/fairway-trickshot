@@ -54,6 +54,11 @@ export const RARES = ['heritage_herb', 'rare_crystal'];
 
 const ZONE_RARE = { rough: 'heritage_herb', rock: 'rare_crystal' };
 
+// Optional seeded roller for a stamped round. Defaults to Math.random, same odds either way.
+let rng = Math.random;
+export function setGatherRng(fn) { rng = typeof fn === 'function' ? fn : Math.random; }
+function rnd() { return rng(); }
+
 export function localDay(now = new Date()) {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -61,8 +66,8 @@ export function localDay(now = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
-function pick(list) { return list[Math.floor(Math.random() * list.length)]; }
-function randInt(min, max) { return min + Math.floor(Math.random() * (max - min + 1)); }
+function pick(list) { return list[Math.floor(rnd() * list.length)]; }
+function randInt(min, max) { return min + Math.floor(rnd() * (max - min + 1)); }
 
 /** Roll one material id from a candidate spot's zone. */
 export function rollMaterial(zone) {
@@ -70,8 +75,8 @@ export function rollMaterial(zone) {
   if (zone === 'water_edge') return 'water_moss';
   if (zone === 'fringe') return pick(COMMONS);
   const rare = ZONE_RARE[zone];
-  if (rare && Math.random() < GATHER.rareChance) return rare;
-  if (zone === 'rock') return Math.random() < GATHER.rockIronWeight ? 'iron' : 'quartz';
+  if (rare && rnd() < GATHER.rareChance) return rare;
+  if (zone === 'rock') return rnd() < GATHER.rockIronWeight ? 'iron' : 'quartz';
   return pick(['bent_grass', 'course_clover']);
 }
 
@@ -83,7 +88,7 @@ export function activateSpots(spots, forceAll = false) {
   const count = Math.min(n, randInt(GATHER.nodesPerHoleMin, GATHER.nodesPerHoleMax));
   const idx = spots.map((_, i) => i);
   for (let i = idx.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(rnd() * (i + 1));
     [idx[i], idx[j]] = [idx[j], idx[i]];
   }
   return idx.slice(0, count);
@@ -97,11 +102,11 @@ export function rollChest(mode) {
     for (let i = 0; i < n; i++) items.push(pick(COMMONS));
   }
   if (spec.uncommon) for (let i = 0; i < spec.uncommon; i++) items.push(pick(UNCOMMONS));
-  if (spec.uncommonChance && Math.random() < spec.uncommonChance) {
+  if (spec.uncommonChance && rnd() < spec.uncommonChance) {
     const n = spec.uncommonCount || 1;
     for (let i = 0; i < n; i++) items.push(pick(UNCOMMONS));
   }
-  if (spec.rareChance && Math.random() < spec.rareChance) items.push(pick(RARES));
+  if (spec.rareChance && rnd() < spec.rareChance) items.push(pick(RARES));
   const gold = spec.gold ? randInt(spec.gold[0], spec.gold[1]) : 0;
   return { mode, items, gold };
 }

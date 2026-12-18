@@ -1,0 +1,5 @@
+dist/
+server/data/
+node_modules/
+*.sqlite
+*.sqlite-journal
