@@ -149,9 +149,10 @@ export class Sim {
       if (hit) this.surf = hit;   // later overlays win, so a pad painted on sand stays a pad
     }
     if (this._loopStep(b, pos, v)) return;
-    const wind = this.def.wind;
+    // Wind is an airborne acceleration only. On the ground it used to stack
+    // every tick against rolling friction and could stall or reverse a putt.
+    const wind = !g && this.def.wind;
     let nv = { x: v.x, y: v.y, z: v.z };
-    if (wind) { nv.x += wind.x * DT; nv.z += wind.z * DT; }
     const ride = g && this.surf && this.surf.kin && this.surf.k && this.surf.k.ride ? this.surf.k : null;
     this.rideId = ride;
     if (g && ride) {
@@ -225,6 +226,8 @@ export class Sim {
       } else this.padLatch = false;
       b.setLinvel(nv, true);
     } else if (wind) {
+      nv.x += wind.x * DT;
+      nv.z += wind.z * DT;
       b.setLinvel(nv, true);
     }
     // soft well toward the cup so a slow ball "lips in"

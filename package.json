@@ -1,0 +1,9 @@
+{
+  "name": "fairway-trickshot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tools/wind.test.mjs && node tools/solve.mjs --verify && node tools/verify-demo.mjs",
+    "build": "node tools/build-public.mjs"
+  }
+}

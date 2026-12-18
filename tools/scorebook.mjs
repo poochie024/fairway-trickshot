@@ -1,5 +1,5 @@
-// Local scorebook. Same HTTP handler as the Cloudflare function, plus the replay
-// the free worker cannot run (a hole is ~16–32ms; Workers Free allows 10ms).
+// Local scorebook. Same HTTP handler as the Cloudflare function, and the same
+// replay. Workers Paid is what lets the Pages Function run that replay too.
 //   node tools/scorebook.mjs
 // Listens on 127.0.0.1:8787. Data: server/data/scorebook.sqlite
 import http from 'node:http';
