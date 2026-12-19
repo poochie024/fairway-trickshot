@@ -72,6 +72,8 @@ if (isMain) {
     const headers = { 'content-type': req.headers['content-type'] || 'application/json' };
     if (req.headers.authorization) headers.authorization = req.headers.authorization;
     if (req.headers.origin) headers.origin = req.headers.origin;
+    if (req.headers.cookie) headers.cookie = req.headers.cookie;
+    if (req.headers['cf-connecting-ip']) headers['cf-connecting-ip'] = req.headers['cf-connecting-ip'];
     const request = new Request(`http://127.0.0.1:${port}${req.url}`, {
       method: req.method,
       headers,
@@ -79,7 +81,12 @@ if (isMain) {
     });
     const response = await handle(request, db, { verify, ownerToken });
     res.statusCode = response.status;
-    response.headers.forEach((v, k) => res.setHeader(k, v));
+    const setCookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : [];
+    response.headers.forEach((v, k) => {
+      if (k === 'set-cookie') return;
+      res.setHeader(k, v);
+    });
+    for (const cookie of setCookies) res.appendHeader('set-cookie', cookie);
     res.end(Buffer.from(await response.arrayBuffer()));
   });
   server.listen(port, '127.0.0.1', () => {

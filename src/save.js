@@ -51,26 +51,36 @@ function trackOf(mode) { return mode === 'normal' ? 'par3' : 'trick'; }
 let active = 'training';
 let data = { settings: { ...defSettings }, courses: { training: blankCourse(), course2: blankCourse(), course3: blankCourse() } };
 
-try {
-  const raw = localStorage.getItem(KEY);
-  if (raw) {
-    const j = JSON.parse(raw);
-    if (j && j.courses) {
-      data = {
-        settings: { ...defSettings, ...(j.settings || {}) },
-        courses: {
+function readStored() {
+  const next = { settings: { ...defSettings }, courses: { training: blankCourse(), course2: blankCourse(), course3: blankCourse() } };
+  let nextActive = 'training';
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const j = JSON.parse(raw);
+      if (j && j.courses) {
+        next.settings = { ...defSettings, ...(j.settings || {}) };
+        next.courses = {
           training: mergeCourse(j.courses.training),
           course2: mergeCourse(j.courses.course2),
           course3: mergeCourse(j.courses.course3),
-        },
-      };
-    } else if (j && Array.isArray(j.ch)) {
-      // Older saves were the Training Course only.
-      data.settings = { ...defSettings, ...(j.settings || {}) };
-      data.courses.training = mergeCourse({ ch: j.ch, hardcore: j.hardcore });
+        };
+      } else if (j && Array.isArray(j.ch)) {
+        // Older saves were the Training Course only.
+        next.settings = { ...defSettings, ...(j.settings || {}) };
+        next.courses.training = mergeCourse({ ch: j.ch, hardcore: j.hardcore });
+      }
     }
-  }
-} catch (e) { /* ignore */ }
+  } catch (e) { /* ignore */ }
+  if (next.courses[next.settings.course]) nextActive = next.settings.course;
+  return { data: next, active: nextActive };
+}
+
+{
+  const loaded = readStored();
+  data = loaded.data;
+  active = loaded.active;
+}
 
 function persist() { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { /* ignore */ } }
 function course() { return data.courses[active] || data.courses.training; }
@@ -156,6 +166,12 @@ export const Save = {
     data = { settings: s, courses: { training: blankCourse(), course2: blankCourse(), course3: blankCourse() } };
     persist();
   },
+  /** Re-read after a cloud restore wrote fairway.trickshot.v1. */
+  reload() {
+    const loaded = readStored();
+    data = loaded.data;
+    active = loaded.active;
+  },
   set(k, v) { data.settings[k] = v; persist(); },
   hardcore: () => course().hardcore,
   hardcoreReach(n) {
@@ -201,4 +217,3 @@ export const Save = {
   },
 };
 
-if (data.courses[data.settings.course]) active = data.settings.course;

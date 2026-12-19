@@ -1,7 +1,10 @@
 // Local account, round transcripts, and a queue. The game stays playable when the
 // scorebook cannot be reached. Existing progress keys are never overwritten.
+import { GatherSave } from './gatherSave.js';
 import { setGatherRng } from './gather.js';
 import { attemptSeed, isUuid, localDay, mulberry32, par3Playable, randomSeed, roadsideName, RULES, uid } from './model.js';
+import { mergeGatherRaw, mergeTrickRaw } from './progress.js';
+import { Save } from './save.js';
 import { scoreRound } from './score.js';
 
 const KEY = 'fairway.ledger.v1';
@@ -21,6 +24,25 @@ let state = empty();
 let api = null;
 let apiReady = Promise.resolve();
 let flushing = null;
+let device = {
+  checked: false,
+  offline: false,
+  authenticated: false,
+  protected: false,
+  passkeys: 0,
+  recoveryActive: false,
+  recoveryExpires: null,
+  needsSignIn: false,
+};
+
+function requestCreds() {
+  if (api == null || typeof location === 'undefined') return 'same-origin';
+  if (api === '') return 'include';
+  try {
+    if (new URL(api, location.origin).origin === location.origin) return 'include';
+  } catch (e) { /* a bad api base stays cookie-less so a cross-origin scorebook still answers */ }
+  return 'same-origin';
+}
 
 function load() {
   try {
@@ -187,6 +209,7 @@ async function postSync(extra) {
   try {
     res = await fetch(url, {
       method: 'POST',
+      credentials: requestCreds(),
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
       signal: ctrl.signal,
@@ -195,8 +218,11 @@ async function postSync(extra) {
   let data = {};
   try { data = await res.json(); } catch (e) { data = { ok: false, error: 'bad response' }; }
   if (!res.ok || data.ok === false) {
-    state.remote.lastError = data.error || `HTTP ${res.status}`;
+    state.remote.lastError = data.protected
+      ? 'This card is saved. Sign in on this phone to post it.'
+      : (data.error || `HTTP ${res.status}`);
     state.remote.limited = !!data.limited;
+    if (data.protected) device = { ...device, needsSignIn: true, protected: true, checked: true };
     persist();
     return data;
   }
@@ -240,12 +266,114 @@ export const Ledger = {
     cap();
     persist();
     if (params.get('member') === '1') state.account.memberPreview = true;
-    apiReady = resolveApi(params).then((base) => { api = base; persist(); return base; });
+    apiReady = resolveApi(params).then(async (base) => {
+      api = base;
+      persist();
+      await this.refreshDevice();
+      return base;
+    });
     const end = () => { this.flush().catch(() => {}); };
     window.addEventListener('pagehide', end);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') end(); });
   },
   account: () => state.account,
+  apiBase: () => api,
+  whenReady: () => apiReady,
+  requestCreds,
+  deviceStatus: () => device,
+  onDevice: null,
+  async refreshDevice() {
+    const url = endpoint('/v1/auth/me');
+    if (!url) {
+      device = { ...device, checked: true, offline: true };
+      return device;
+    }
+    try {
+      const res = await fetch(url, { credentials: requestCreds() });
+      const data = await res.json();
+      device = {
+        checked: true,
+        offline: false,
+        authenticated: !!data.authenticated,
+        protected: !!data.protected,
+        passkeys: Array.isArray(data.passkeys) ? data.passkeys.length : 0,
+        recoveryActive: !!(data.recovery && data.recovery.active),
+        recoveryExpires: data.recovery && data.recovery.expiresAt || null,
+        needsSignIn: false,
+      };
+      if (data.authenticated && data.account && isUuid(data.account.id) && state.account && data.account.id !== state.account.id) {
+        this.adoptCloud(data.account, data.progress);
+      }
+    } catch (e) {
+      device = { ...device, checked: true, offline: true };
+    }
+    if (typeof this.onDevice === 'function') this.onDevice();
+    return device;
+  },
+  noteDevice(patch) {
+    device = { ...device, ...patch, checked: true };
+    if (typeof this.onDevice === 'function') this.onDevice();
+  },
+  /** Switch this phone onto a saved account and merge progress. Cloud rows stay put. */
+  adoptCloud(account, progress) {
+    if (!account || !isUuid(account.id)) return;
+    if (!state.account) {
+      load();
+      ensureAccount();
+    }
+    const localTrick = localStorage.getItem(TRICK_KEY);
+    const localGather = localStorage.getItem(GATHER_KEY);
+    const trick = progress && typeof progress.trick === 'string' ? mergeTrickRaw(localTrick, progress.trick) : localTrick;
+    const gather = progress && typeof progress.gather === 'string' ? mergeGatherRaw(localGather, progress.gather) : localGather;
+    if (typeof trick === 'string') localStorage.setItem(TRICK_KEY, trick);
+    if (typeof gather === 'string') localStorage.setItem(GATHER_KEY, gather);
+    Save.reload();
+    GatherSave.reload();
+    state.account = {
+      id: account.id,
+      name: account.name || state.account.name,
+      createdAt: account.createdAt || state.account.createdAt,
+      memberPreview: !!state.account.memberPreview,
+      waitlist: account.waitlist || null,
+      tournament: account.tournament || null,
+      wallet: state.account.wallet || { linked: false },
+      memberTag: state.account.memberTag || null,
+    };
+    state.cloud = { trick, gather, rev: progress && progress.rev || Date.now() };
+    device = { ...device, needsSignIn: false, authenticated: true };
+    persist();
+  },
+  /**
+   * A new guest on this phone. Cloud data is not deleted.
+   * wipe clears the local course and bag only after a saved account signs out,
+   * so the next person on the phone does not keep that card.
+   */
+  becomeGuest({ wipe = false } = {}) {
+    const memberPreview = !!(state.account && state.account.memberPreview);
+    state.account = null;
+    state.rounds = [];
+    state.sessions = [];
+    state.buffer = [];
+    state.cloud = null;
+    state.remote = empty().remote;
+    ensureAccount();
+    state.account.memberPreview = memberPreview;
+    device = {
+      checked: true,
+      offline: device.offline,
+      authenticated: false,
+      protected: false,
+      passkeys: 0,
+      recoveryActive: false,
+      recoveryExpires: null,
+      needsSignIn: false,
+    };
+    if (wipe) {
+      Save.resetProgress();
+      GatherSave.reset();
+    }
+    persist();
+  },
   memberPreview: () => !!(state.account && state.account.memberPreview),
   /** Open for everyone until PAR3_MEMBERS_ONLY is flipped. Preview never unlocks it before that. */
   par3Playable() { return par3Playable(this.memberPreview()); },

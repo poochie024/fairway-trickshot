@@ -62,7 +62,9 @@ GitHub Free only serves Pages from a **public** repo. Making `poochie024/fairway
 2. Use the Cloudflare account that already has Workers Paid. Replay does not run on the free CPU cap.
 3. `npx wrangler login`.
 4. The production D1 database id is already in `wrangler.toml` (`fairway-scorebook`). Do not create another database.
-5. `npx wrangler d1 execute fairway-scorebook --remote --file=worker/schema.sql`
+5. The live database already has `accounts`, `rounds`, and `events`. Apply the auth migration before deploying this slice. It only adds tables (`CREATE TABLE IF NOT EXISTS`) and does not drop or rewrite those rows:
+   `npx wrangler d1 execute fairway-scorebook --remote --file=worker/migrations/002_accounts_auth.sql`
+   A brand-new database can use `worker/schema.sql` instead. That file includes the same auth tables and is also idempotent.
 6. `node tools/build-public.mjs`
 7. `npx wrangler pages deploy dist --project-name fairway-trickshot` — this is the **free** `*.pages.dev` host. Not deployed by this PR. Do not attach a custom domain (leave the pages.dev subdomain).
 8. Open the pages.dev URL, play a stamped round against the function, and confirm the game loads.
@@ -86,7 +88,7 @@ What is stubbed: tournament rules (the entry sheet is real, the rules are not), 
 - `src/attempt.js`, `replay.js`, `verify.js`, `score.js`, `ledger.js`, `scorebook.js`, `counter.js` – seeds, replay, the local account, and the Front Counter.
 - `src/gather.js`, `gatherSave.js` – gathering, bag, shop, chests. Numbers are unchanged.
 - `src/view.js`, `materials.js`, `camrig.js`, `fx.js`, `audio.js`, `save.js`, `game.js`, `main.js` – rendering and the state machine.
-- `functions/v1/` – Cloudflare Pages functions (D1). `functions/_lib/replay.js` turns replay on for `/v1/health` and `/v1/sync`. `worker/schema.sql` – the tables. `wrangler.toml` – Pages + the production D1 binding. No secrets in that file.
+- `functions/v1/` – Cloudflare Pages functions (D1). `functions/_lib/replay.js` turns replay on for `/v1/health` and `/v1/sync`. `functions/v1/auth/` – passkey and one-time transfer-code routes. `worker/schema.sql` – the tables. `worker/migrations/002_accounts_auth.sql` – apply this to the live D1 database before deploying auth. `wrangler.toml` – Pages + the production D1 binding. No secrets in that file.
 - `vendor/` three.js r187 and Rapier 0.21; `assets/` textures and HDRI.
 - `tools/solve.mjs`, `solve2.mjs`, `solve3.mjs`, `box.mjs`, `rate.mjs`, `verify-demo.mjs`, `scorebook.mjs`, `build-public.mjs`.
 

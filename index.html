@@ -147,6 +147,12 @@ h1,h2,h3{margin:0;font-weight:900;letter-spacing:.02em}
 .fc-laterbtn{appearance:none;font:inherit;font-weight:900;background:transparent;color:#e7d7b0;border:2px solid #8a6a3a;border-radius:12px;padding:8px 10px;width:100%;margin:8px 0}
 .fc-tag{display:inline-block;margin-top:6px;padding:4px 8px;border-radius:8px;border:2px solid #8a6a3a;font-weight:900;letter-spacing:.06em;font-size:12px;opacity:.7}
 .fc-tag.on{background:var(--gold);color:#4a2a00;border-color:#4a2a00;opacity:1}
+.fc-save .btn,.fc-save .fc-preview{min-height:48px;margin-top:8px}
+.fc-save .btn small{display:block;font-size:13px;font-weight:800;letter-spacing:.02em;opacity:.8;margin-top:2px}
+.fc-save .fc-status{font-weight:900;color:var(--gold);margin:2px 0 4px;font-size:15px}
+.fc-save .fc-code{font-weight:900;letter-spacing:.14em;font-size:clamp(16px,4.6vw,22px);text-align:center;background:#fff8e6;color:#2a1a10;border:2px dashed #8a3b12;border-radius:12px;padding:14px 8px;margin:8px 0;user-select:all;word-break:break-all}
+.fc-save .fc-field{display:block;font-size:12px;font-weight:800;margin-top:10px;color:var(--cream)}
+.fc-save input{display:block;width:100%;box-sizing:border-box;margin-top:6px;font:inherit;font-weight:900;font-size:18px;letter-spacing:.08em;text-align:center;padding:12px 8px;min-height:48px;border-radius:12px;border:2px solid #c9a15b;background:#fff8e6;color:#2a1a10}
 .fc-links{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
 .fc-sync{font-size:12px;font-weight:800;text-align:center;opacity:.9;margin:0}
 #scoreNote{font-size:14px;font-weight:800;text-align:center;min-height:1.2em;margin:6px 0}
@@ -250,6 +256,7 @@ table.rt td.s{color:var(--gold);letter-spacing:1px;white-space:nowrap}
     <div class="fc">
       <div class="fc-marquee">EXIT 42 · PETE'S FRONT COUNTER</div>
       <div id="fcScore"></div>
+      <div id="fcSave"></div>
       <div id="fcPlay"></div>
       <div id="fcCork"></div>
       <div id="fcWait"></div>
