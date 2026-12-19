@@ -3,6 +3,9 @@
 # functions/v1 run the hole replay. Do not attach a custom domain.
 # Secrets stay out of git. Set OWNER_TOKEN with:
 #   npx wrangler pages secret put OWNER_TOKEN
+# The live D1 database already has accounts, rounds, and events.
+# Apply the auth migration before deploying passkeys. It does not drop rows:
+#   npx wrangler d1 execute fairway-scorebook --remote --file=worker/migrations/002_accounts_auth.sql
 name = "fairway-trickshot"
 compatibility_date = "2026-12-01"
 pages_build_output_dir = "dist"

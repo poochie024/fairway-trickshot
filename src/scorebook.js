@@ -1,6 +1,7 @@
 // Scorebook HTTP API. This file does not import physics. The Pages Functions
 // pass opts.verify (functions/_lib/replay.js) now that Workers Paid is on.
 // Without opts.verify, a finish is stored as pending.
+import { guardSync, handleAuth } from './auth.js';
 import { COURSE_IDS, isUuid, MODE_IDS, RULES } from './model.js';
 import { ownerReport } from './owner-report.js';
 import { OWNER_PAGE } from './owner-page.js';
@@ -127,6 +128,9 @@ function ownerJson(data, status = 200) {
 
 export async function handle(request, db, opts = {}) {
   const url = new URL(request.url);
+  if (url.pathname === '/v1/auth' || url.pathname.startsWith('/v1/auth/')) {
+    return handleAuth(request, db);
+  }
   if (url.pathname === '/owner' || url.pathname === '/owner/') {
     if (request.method !== 'GET' && request.method !== 'HEAD') return ownerJson({ ok: false }, 405);
     return new Response(request.method === 'HEAD' ? null : OWNER_PAGE, {
@@ -179,6 +183,20 @@ export async function handle(request, db, opts = {}) {
   const name = cleanName(account.name);
   const createdAt = typeof account.createdAt === 'string' ? account.createdAt.slice(0, 40) : nowIso();
   const stamp = nowIso();
+
+  let gate;
+  try {
+    gate = await guardSync(request, db, account.id);
+  } catch (e) {
+    const message = String(e && e.message || e);
+    if (limited(message)) return json({ ok: false, limited: true, error: 'scorebook is full for today' }, 429);
+    return json({ ok: false, error: 'scorebook write failed' }, 500);
+  }
+  if (!gate.ok) return gate.response;
+  const stampCookie = (res) => {
+    if (gate.cookie) res.headers.append('set-cookie', gate.cookie);
+    return res;
+  };
 
   try {
     const existing = await readAccount(db, account.id);
@@ -240,10 +258,10 @@ export async function handle(request, db, opts = {}) {
     if (body.begin && body.begin.id && isUuid(body.begin.id)) {
       const courseId = COURSE_IDS.includes(body.begin.courseId) ? body.begin.courseId : null;
       const mode = MODE_IDS.includes(body.begin.mode) ? body.begin.mode : null;
-      if (!courseId || !mode) return json({ ok: false, error: 'begin needs a course and a mode' }, 400);
+      if (!courseId || !mode) return stampCookie(json({ ok: false, error: 'begin needs a course and a mode' }, 400));
       const prior = await readRound(db, body.begin.id);
       if (prior) {
-        if (prior.account_id !== account.id) return json({ ok: false, error: 'that card belongs to someone else' }, 403);
+        if (prior.account_id !== account.id) return stampCookie(json({ ok: false, error: 'that card belongs to someone else' }, 403));
         roundOut = { id: prior.id, seed: prior.seed, issued: true };
       } else {
         const seed = serverSeed();
@@ -347,7 +365,7 @@ export async function handle(request, db, opts = {}) {
 
     const board = await leaderboard(db);
     const mineRows = await mine(db, account.id);
-    return json({
+    return stampCookie(json({
       ok: true,
       rules: RULES,
       account: {
@@ -361,7 +379,7 @@ export async function handle(request, db, opts = {}) {
       leaderboard: board,
       mine: mineRows,
       retention: { sessions, activeDays, returned: activeDays >= 2, firstDay, lastDay },
-    });
+    }));
   } catch (e) {
     const message = String(e && e.message || e);
     if (limited(message)) return json({ ok: false, limited: true, error: 'scorebook is full for today' }, 429);

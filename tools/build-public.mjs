@@ -38,6 +38,7 @@ function walk(dir) {
     const p = path.join(dir, name);
     if (fs.statSync(p).isDirectory()) walk(p);
     else if (/solutions|internal\.js|dev\.html|owner-page|owner-report/.test(name)) leaked.push(p);
+    else if (p.includes(`${path.sep}worker${path.sep}`) || p.includes(`${path.sep}functions${path.sep}`) || p.includes(`${path.sep}tools${path.sep}`)) leaked.push(p);
   }
 }
 walk(dist);

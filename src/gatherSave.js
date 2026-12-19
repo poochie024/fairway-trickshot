@@ -19,14 +19,29 @@ function blank() {
   };
 }
 
-let data = blank();
-try {
-  const raw = localStorage.getItem(KEY);
-  if (raw) {
+function readStored() {
+  const next = blank();
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return next;
     const j = JSON.parse(raw);
-    if (j && j.bag && j.soul) data = { ...blank(), ...j, bag: { ...blank().bag, ...j.bag }, soul: { ...blank().soul, ...j.soul }, daily: { ...blank().daily, ...(j.daily || {}) }, shopDaily: { ...blank().shopDaily, ...(j.shopDaily || {}) }, chests: { ...blank().chests, ...(j.chests || {}) }, round: j.round || {} };
-  }
-} catch (e) { /* ignore */ }
+    if (j && j.bag && j.soul) {
+      return {
+        ...next,
+        ...j,
+        bag: { ...next.bag, ...j.bag },
+        soul: { ...next.soul, ...j.soul },
+        daily: { ...next.daily, ...(j.daily || {}) },
+        shopDaily: { ...next.shopDaily, ...(j.shopDaily || {}) },
+        chests: { ...next.chests, ...(j.chests || {}) },
+        round: j.round || {},
+      };
+    }
+  } catch (e) { /* ignore */ }
+  return next;
+}
+
+let data = readStored();
 
 function persist() { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { /* ignore */ } }
 
@@ -122,6 +137,8 @@ export const GatherSave = {
     persist();
     return { ok: true, mode, gold: drop.gold, kept, left };
   },
+  reload() { data = readStored(); },
+  reset() { data = blank(); persist(); },
   /** Dev fill: a little of everything, soulbound commons, and extra gold. Leaves room to collect. */
   debugFill() {
     rollDay();

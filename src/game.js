@@ -83,6 +83,12 @@ export class Game {
     this.audio.setEnabled(Save.settings.sound);
     Ledger.boot(new URLSearchParams(location.search));
     Ledger.onVerified = () => { if (this.screen === 'counter' || this.screen === 'results') this.refreshScoreNote(); };
+    Ledger.onDevice = () => {
+      if (this.screen !== 'counter') return;
+      const el = document.activeElement;
+      if (el && el.closest && el.closest('#fcSave')) return;
+      paintCounter(this);
+    };
     this.bindUI(); this.bindInput();
     const fit = () => this.resize();
     window.addEventListener('resize', fit);
@@ -592,7 +598,8 @@ export class Game {
     paintCounter(this);
     Ledger.flush().then(() => {
       if (this.screen !== 'counter') return;
-      if (document.activeElement && document.activeElement.id === 'fcName') return;
+      const el = document.activeElement;
+      if (el && (el.id === 'fcName' || (el.closest && el.closest('#fcSave')))) return;
       paintCounter(this);
     }).catch(() => {});
   }

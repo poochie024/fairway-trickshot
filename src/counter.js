@@ -1,5 +1,6 @@
 // Pete's Front Counter. Reads the local ledger and the course save. Does not start a round by itself.
 import { COURSES } from './courses.js';
+import { addPasskey, copyRecoveryCode, dismissCode, getRecoveryCode, passkeyAvailable, redeemRecovery, saveFlash, showHome, showSignIn, signInPasskey, signOutDevice } from './deviceSave.js';
 import { Ledger } from './ledger.js';
 import { PAR3_MEMBERS_ONLY } from './model.js';
 import { Save } from './save.js';
@@ -88,6 +89,74 @@ export function paintCounter(game) {
     if (input) {
       input.addEventListener('change', () => { Ledger.setName(input.value); paintCounter(game); });
     }
+  }
+
+  const save = $('fcSave');
+  if (save) {
+    const dev = Ledger.deviceStatus();
+    const flash = saveFlash();
+    const saved = !!(dev.protected || dev.passkeys || dev.recoveryActive);
+    const signedIn = !!(dev.authenticated && !dev.needsSignIn);
+    const passkeys = passkeyAvailable();
+    let status = 'Guest · this phone only';
+    if (dev.needsSignIn) status = 'Saved · sign in on this phone';
+    else if (saved && dev.passkeys && dev.recoveryActive) status = 'Saved · passkey and a one-time transfer code';
+    else if (saved && dev.passkeys) status = 'Saved · passkey';
+    else if (saved && dev.recoveryActive) status = 'Saved · one-time transfer code still unused';
+    else if (saved) status = 'Saved · this card is claimed';
+    const blurb = saved
+      ? 'This card can move to another phone. A passkey is Face ID or Touch ID. A transfer code works once, then Pete tears it up. Signing out leaves the cloud card where it is and starts a fresh guest here.'
+      : 'Play starts as a guest. Nothing here asks you to sign up. Add a passkey or a one-time transfer code when you want this card on another phone.';
+    let body = '';
+    if (flash.panel === 'code' && flash.code) {
+      body = `
+        <p class="fc-kicker" style="color:#e7c56a">One-time transfer code</p>
+        <p class="fc-code" id="fcCodeText">${esc(flash.code)}</p>
+        <p class="fc-blurb">Works once, on one new phone, then it is torn up. Write it down. Generating another code tears this one up if it has not been used. This screen will not show it again.</p>
+        <button type="button" class="btn teal" id="fcCopyCode">Copy</button>
+        <button type="button" class="btn gold" id="fcCodeDone">I've written it down</button>`;
+    } else if (flash.panel === 'signin') {
+      body = `
+        <p class="fc-blurb">Sign in with the passkey on this phone, or type the one-time transfer code from a phone that is already signed in.</p>
+        <button type="button" class="btn gold" id="fcUsePasskey" ${passkeys ? '' : 'disabled'}>Sign in with Passkey</button>
+        ${passkeys ? '' : '<p class="fc-note">No passkey on this phone. The transfer code still works.</p>'}
+        <label class="fc-field">Transfer code
+          <input id="fcCodeIn" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="19">
+        </label>
+        <button type="button" class="btn teal" id="fcRedeem">Use this code</button>
+        <button type="button" class="fc-preview" id="fcSignInBack">Back</button>`;
+    } else {
+      body = `
+        <button type="button" class="btn gold" id="fcAddPasskey" ${passkeys ? '' : 'disabled'}>Add Passkey<small>Face ID / Touch ID</small></button>
+        ${passkeys ? '' : '<p class="fc-note">This phone cannot make a passkey. A transfer code still works.</p>'}
+        <button type="button" class="btn teal" id="fcGetCode">Get Recovery Code</button>
+        ${signedIn && saved ? '' : '<button type="button" class="fc-preview" id="fcSignIn">Sign in on this device</button>'}
+        ${signedIn && saved ? '<button type="button" class="fc-preview" id="fcSignOut">Sign out</button>' : ''}`;
+    }
+    save.innerHTML = `
+      <section class="fc-panel fc-save">
+        <div class="fc-sign ${saved ? 'par' : 'open'}">${saved ? 'Save across devices' : 'Save across devices'}</div>
+        <p class="fc-status">${esc(status)}</p>
+        <p class="fc-blurb">${blurb}</p>
+        ${body}
+        ${flash.message ? `<p class="fc-note">${esc(flash.message)}</p>` : ''}
+      </section>`;
+    const run = (id, fn) => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('click', () => {
+        Promise.resolve(fn()).then(() => { if (game.screen === 'counter') paintCounter(game); }).catch(() => paintCounter(game));
+      });
+    };
+    run('fcAddPasskey', () => addPasskey());
+    run('fcGetCode', () => getRecoveryCode());
+    run('fcSignIn', () => { showSignIn(); });
+    run('fcSignOut', () => signOutDevice());
+    run('fcUsePasskey', () => signInPasskey());
+    run('fcSignInBack', () => { showHome(); });
+    run('fcCopyCode', () => copyRecoveryCode());
+    run('fcCodeDone', () => { dismissCode(); });
+    run('fcRedeem', () => redeemRecovery(($('fcCodeIn') || {}).value || ''));
   }
 
   const play = $('fcPlay');
